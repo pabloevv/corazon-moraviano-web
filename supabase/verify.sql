@@ -1,7 +1,7 @@
 -- Read-only checks after applying migrations in the Supabase SQL Editor.
--- Expected: 12 tables with RLS enabled and policies present after all migrations.
+-- Expected: 13 tables with RLS enabled and policies present after all migrations.
 with expected(name) as (
-  values ('admin_users'), ('venues'), ('categories'), ('training_schedules'),
+  values ('admin_users'), ('admin_requests'), ('venues'), ('categories'), ('training_schedules'),
          ('matches'), ('events'), ('news'), ('social_posts'), ('sponsors'), ('staff_members'), ('registration_forms'), ('site_settings')
 )
 select e.name as table_name,
