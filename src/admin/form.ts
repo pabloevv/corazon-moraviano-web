@@ -65,9 +65,11 @@ export function validateValues(section: Section, values: FormValues): FormErrors
     if (values.status === 'finished' && (!our || !opponent)) { if (!our) errors.our_score = 'Un partido finalizado necesita marcador.'; if (!opponent) errors.opponent_score = 'Un partido finalizado necesita marcador.' }
   }
   if (section.key === 'site_settings' && values.hero_image && !String(values.hero_image_alt ?? '').trim()) errors.hero_image_alt = 'Describí brevemente la imagen principal.'
-  if (section.key === 'site_settings' && values.registration_open) {
-    const url = String(values.registration_url || '').trim()
-    if (!url || !validUrl(url) || url.includes('1FAIpQLSc7UqUXyKLNDdnB4-upx0iv2uQNEx6h2VBcSyTGCi4tOszvbw')) errors.registration_url = 'Indicá un formulario vigente antes de abrir las inscripciones.'
+  if (section.key === 'registration_forms') {
+    const url = String(values.form_url || '').trim()
+    if (url && (!validUrl(url) || !url.startsWith('https://'))) errors.form_url = 'Ingresá un enlace válido con https://.'
+    if (url.includes('1FAIpQLSc7UqUXyKLNDdnB4-upx0iv2uQNEx6h2VBcSyTGCi4tOszvbw')) errors.form_url = 'Este formulario de 2025 ya cerró. Ingresá uno vigente.'
+    if (values.opens_at && values.closes_at && !errors.opens_at && !errors.closes_at && String(values.closes_at) <= String(values.opens_at)) errors.closes_at = 'El cierre debe ser posterior a la apertura.'
   }
   return errors
 }

@@ -10,6 +10,7 @@ export type Article = { id: string; title: string; slug: string; excerpt: string
 export type SocialPost = { id: string; platform: string; post_url: string; media_url: string | null; thumbnail_url: string | null; caption: string | null; media_type: string; published_at: string | null; is_visible: boolean };
 export type Sponsor = { id: string; name: string; logo: string | null; website_url: string | null; category: string | null; display_order: number; is_active: boolean };
 export type StaffMember = { id: string; name: string; role: string; experience: string | null; qualifications: string | null; bio: string | null; photo_url: string | null; display_order: number; is_active: boolean };
+export type RegistrationForm = { id: string; title: string; form_url: string; category_id: string | null; description: string | null; opens_at: string | null; closes_at: string | null; display_order: number; is_active: boolean };
 export type SiteSettings = { name: string; phone: string | null; whatsapp_url: string | null; instagram_url: string | null; registration_url: string | null; registration_open: boolean; hero_image: string | null; hero_image_alt: string | null; about_text: string | null; mission: string | null; vision: string | null };
 
 export const verifiedCategories: Category[] = [
@@ -20,7 +21,7 @@ export const verifiedCategories: Category[] = [
 export const defaultSettings: SiteSettings = {
   name: 'Corazón Moraviano', phone: '+506 8897-5052', whatsapp_url: 'https://wa.me/50688975052',
   instagram_url: 'https://www.instagram.com/advcorazonmoraviano/',
-  registration_url: 'https://docs.google.com/forms/d/e/1FAIpQLSc7UqUXyKLNDdnB4-upx0iv2uQNEx6h2VBcSyTGCi4tOszvbw/viewform?usp=header',
+  registration_url: null,
   registration_open: false, hero_image: null, hero_image_alt: null,
   about_text: 'Somos AD Voleibol Corazón Moraviano. Vivimos el voleibol con respeto, dedicación, responsabilidad y compromiso.',
   mission: null, vision: null,
@@ -30,7 +31,7 @@ type Collection<T> = { items: T[]; loading: boolean; error: boolean };
 type Content = {
   categories: Collection<Category>; venues: Collection<Venue>; schedules: Collection<Schedule>;
   matches: Collection<Match>; events: Collection<Event>; news: Collection<Article>;
-  social: Collection<SocialPost>; sponsors: Collection<Sponsor>; staff: Collection<StaffMember>; settings: SiteSettings;
+  social: Collection<SocialPost>; sponsors: Collection<Sponsor>; staff: Collection<StaffMember>; registrationForms: Collection<RegistrationForm>; settings: SiteSettings;
   refresh: () => void;
 };
 const empty = <T,>(): Collection<T> => ({ items: [], loading: !!supabase, error: false });
@@ -47,6 +48,7 @@ export function ContentProvider({ children }: { children: ReactNode }) {
   const [social, setSocial] = useState<Collection<SocialPost>>(empty);
   const [sponsors, setSponsors] = useState<Collection<Sponsor>>(empty);
   const [staff, setStaff] = useState<Collection<StaffMember>>(empty);
+  const [registrationForms, setRegistrationForms] = useState<Collection<RegistrationForm>>(empty);
   const [settings, setSettings] = useState<SiteSettings>(defaultSettings);
 
   useEffect(() => {
@@ -68,11 +70,12 @@ export function ContentProvider({ children }: { children: ReactNode }) {
       query<SocialPost>('social_posts', setSocial, 'published_at', false),
       query<Sponsor>('sponsors', setSponsors, 'display_order'),
       query<StaffMember>('staff_members', setStaff, 'display_order'),
+      query<RegistrationForm>('registration_forms', setRegistrationForms, 'display_order'),
       (async () => { const { data } = await client.from('site_settings').select('*').limit(1).maybeSingle(); if (active && data) setSettings({ ...defaultSettings, ...data }); })(),
     ]);
     return () => { active = false; };
   }, [revision]);
-  const value = useMemo<Content>(() => ({ categories, venues, schedules, matches, events, news, social, sponsors, staff, settings, refresh: () => setRevision(v => v + 1) }), [categories, venues, schedules, matches, events, news, social, sponsors, staff, settings]);
+  const value = useMemo<Content>(() => ({ categories, venues, schedules, matches, events, news, social, sponsors, staff, registrationForms, settings, refresh: () => setRevision(v => v + 1) }), [categories, venues, schedules, matches, events, news, social, sponsors, staff, registrationForms, settings]);
   return <ContentContext.Provider value={value}>{children}</ContentContext.Provider>;
 }
 

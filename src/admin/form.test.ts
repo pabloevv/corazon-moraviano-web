@@ -21,11 +21,14 @@ describe('admin content integrity', () => {
     const values = { ...initialValues(section), title: 'Actividad real', slug: 'actividad-real', start_date: '2026-09-20T12:00', end_date: '2026-09-20T11:59' };
     expect(validateValues(section, values).end_date).toBeTruthy();
   });
-  it('does not reopen registration with the closed 2025 form', () => {
-    const section = sections.find(item => item.key === 'site_settings')!;
-    const values = { ...initialValues(section), name: 'Corazón Moraviano', registration_open: true, registration_url: 'https://docs.google.com/forms/d/e/1FAIpQLSc7UqUXyKLNDdnB4-upx0iv2uQNEx6h2VBcSyTGCi4tOszvbw/viewform' };
-    expect(validateValues(section, values).registration_url).toBeTruthy();
-    values.registration_url = 'https://example.com/formulario-vigente';
-    expect(validateValues(section, values).registration_url).toBeUndefined();
+  it('accepts only a current HTTPS registration form with a valid date window', () => {
+    const section = sections.find(item => item.key === 'registration_forms')!;
+    const values = { ...initialValues(section), title: 'Inscripción U15', form_url: 'https://docs.google.com/forms/d/e/1FAIpQLSc7UqUXyKLNDdnB4-upx0iv2uQNEx6h2VBcSyTGCi4tOszvbw/viewform', opens_at: '2026-10-01T08:00', closes_at: '2026-09-30T08:00' };
+    expect(validateValues(section, values).form_url).toBeTruthy();
+    expect(validateValues(section, values).closes_at).toBeTruthy();
+    values.form_url = 'https://example.com/formulario-vigente';
+    values.closes_at = '2026-10-30T08:00';
+    expect(validateValues(section, values)).toEqual({});
+    expect(serializeValues(section, values).opens_at).toBe('2026-10-01T14:00:00.000Z');
   });
 });

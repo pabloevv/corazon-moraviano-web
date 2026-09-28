@@ -1,8 +1,8 @@
 -- Read-only checks after applying migrations in the Supabase SQL Editor.
--- Expected: 11 tables with RLS enabled and policies present after both migrations.
+-- Expected: 12 tables with RLS enabled and policies present after all migrations.
 with expected(name) as (
   values ('admin_users'), ('venues'), ('categories'), ('training_schedules'),
-         ('matches'), ('events'), ('news'), ('social_posts'), ('sponsors'), ('staff_members'), ('site_settings')
+         ('matches'), ('events'), ('news'), ('social_posts'), ('sponsors'), ('staff_members'), ('registration_forms'), ('site_settings')
 )
 select e.name as table_name,
        c.oid is not null as exists,
@@ -39,5 +39,6 @@ select jobname, schedule, command, active from cron.job where jobname = 'prune-o
 begin;
 set local role anon;
 select count(*) as publicly_visible_categories from public.categories;
-select name, registration_open from public.site_settings;
+select name from public.site_settings;
+select count(*) as publicly_visible_registration_forms from public.registration_forms;
 rollback;
