@@ -6,7 +6,7 @@ Sitio oficial de AD Voleibol Corazón Moraviano: React, TypeScript, Vite, Tailwi
 
 La web funciona localmente sin credenciales, con el logo oficial y las categorías observadas en [Instagram oficial](https://www.instagram.com/advcorazonmoraviano/). Partidos, resultados, horarios, eventos, noticias y patrocinadores se muestran solo cuando se publican desde Supabase. No hay datos inventados. El formulario que se recibió corresponde a **visorias de octubre de 2025 y está cerrado**: la web muestra WhatsApp como vía de consulta hasta que el club configure un enlace vigente en `/admin/site_settings` y active «Inscripciones abiertas».
 
-La base Supabase del club ya está creada en el plan gratuito (`btjiwyovalewolslmkan`), con migración, RLS, categorías, contacto inicial y bucket de imágenes aplicados. La web local está conectada mediante `.env.local` (archivo ignorado por Git). Falta crear el primer usuario administrador; el sitio aún no está desplegado en Netlify. No se incluyen claves privadas.
+La base Supabase del club está en el plan gratuito (`btjiwyovalewolslmkan`), con ambas migraciones, RLS, categorías, contacto inicial, bucket de imágenes y limpieza diaria de partidos aplicados. Hay una cuenta administradora habilitada. El sitio se publica desde la rama `main` del repositorio privado [`pabloevv/corazon-moraviano-web`](https://github.com/pabloevv/corazon-moraviano-web) en [corazon-moraviano.netlify.app](https://corazon-moraviano.netlify.app/), dentro del plan Free de Netlify. La web local está conectada mediante `.env.local` (archivo ignorado por Git). Aún no se han cargado perfiles reales del cuerpo técnico. No se incluyen claves privadas.
 
 ## Ejecutar en local
 
@@ -56,10 +56,9 @@ Los tres logos suministrados permanecen sin rediseño: [`public/images/logo.png`
 
 ## Publicar en Netlify
 
-1. Importá este repositorio en Netlify. [`netlify.toml`](netlify.toml) fija Node 22.19, `npm run build`, directorio `dist` y una redirección SPA para que funcionen `/categorias/:slug`, `/noticias/:slug`, `/eventos/:slug` y `/admin` al refrescar.
-2. Configurá `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` y `VITE_SITE_URL` en las variables de entorno de **build** de Netlify. Iniciá nuevo deploy después de cada cambio.
-3. Agregá el dominio final a Supabase Authentication → URL Configuration.
-4. Abrí y probá Inicio, categorías, contacto y `/admin`; cargá datos reales antes de anunciar el sitio.
+El proyecto Netlify `corazon-moraviano` ya importa la rama `main` de GitHub. [`netlify.toml`](netlify.toml) fija Node 22.19, `npm run build`, directorio `dist`, redirección SPA y cabeceras de seguridad. Netlify tiene configuradas `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` y `VITE_SITE_URL` para los builds. Supabase Auth usa `https://corazon-moraviano.netlify.app` como Site URL y admite el inicio y `/admin` como redirecciones. Los registros públicos están desactivados; las cuentas administradoras se crean desde Supabase.
+
+Cada push a `main` inicia un nuevo deploy. Antes de anunciar perfiles del cuerpo técnico, cargá la información real en `/admin/staff_members` y activá «Visible» en cada ficha.
 
 No hay llamadas de servidor ni secretos necesarios para el sitio actual. El frontend consulta contenido publicado directamente a Supabase con RLS. El archivo [`netlify.toml`](netlify.toml) establece cabeceras de seguridad y cache para recursos con hash.
 
