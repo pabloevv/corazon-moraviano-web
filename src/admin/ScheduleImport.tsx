@@ -244,24 +244,63 @@ export default function ScheduleImport({ userId, relations, externalVenues, resu
     const errors = [...valid.errors]
     if (!row.date) errors.push('Completá la fecha.')
     if (!row.category_id) errors.push('Elegí una categoría existente.')
-    if (!row.venue_id && !row.external_venue_id) errors.push('Elegí o registrá la sede detectada.')
-    if (row.type === 'NEEDS_REVIEW') errors.push('Confirmá el tipo de actividad.')
     if (!row.title.trim()) errors.push('Completá el título.')
     const status: 'invalid' | 'review' | 'complete' = valid.errors.length ? 'invalid' : errors.length || valid.warnings.length ? 'review' : 'complete'
     return { ...valid, errors, status }
   }
   const payload = (entryRows = rows) => entryRows.map(({ selected, decision, ...row }) => ({ ...row, action: !selected || decision === 'skip' || decision === 'keep' ? 'skip' : decision === 'update' ? 'update' : 'insert' }))
+  const resolveDetectedVenues = async (entryRows: ReviewRow[]) => {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+    const known = [...internalVenues, ...external]
+    const created = new Map<string, Row>()
+    const resolved: ReviewRow[] = []
+    for (const [index, row] of entryRows.entries()) {
+      const name = row.venue?.trim() || ''
+      if (!row.selected || row.venue_id || row.external_venue_id || !name) { resolved.push(row); continue }
+      if (name.length > 160) throw new Error(`Fila ${index + 1}: la sede supera 160 caracteres. Acortá el nombre.`)
+      const key = normalizeScheduleName(name)
+      const matches = known.filter(venue => normalizeScheduleName(str(venue.name)) === key)
+      if (matches.length === 1) {
+        const venue = matches[0]
+        resolved.push({ ...row, venue_id: internalVenues.some(item => item.id === venue.id) ? str(venue.id) : null, external_venue_id: external.some(item => item.id === venue.id) ? str(venue.id) : null, venue: str(venue.name) })
+        continue
+      }
+      if (matches.length > 1) throw new Error(`Fila ${index + 1}: hay varias sedes llamadas “${name}”. Elegí una en Editar horario.`)
+      let venue = created.get(key)
+      if (!venue) {
+        const { data, error: failure } = await supabase.from('external_venues').insert({ name }).select('*').single()
+        if (failure) throw failure
+        venue = data as Row
+        created.set(key, venue)
+        known.push(venue)
+      }
+      resolved.push({ ...row, venue_id: null, external_venue_id: str(venue.id), venue: str(venue.name) })
+    }
+    if (created.size) setExternal(previous => [...previous, ...created.values()])
+    return resolved
+  }
   const commit = async () => {
     if (!supabase || !jobId) { setError('La extracción todavía no está guardada. Guardá la fuente antes de importar.'); return }
     if (!rows.some(row => row.selected)) { setError('Seleccioná al menos una actividad.'); return }
-    const invalid = rows.findIndex(row => row.selected && validation(row).errors.length)
-    if (invalid !== -1) { setError(`Corregí la fila ${invalid + 1}: ${validation(rows[invalid]).errors.join(' ')}`); setEditing(invalid); return }
     setBusy(true); setError('')
     try {
-      const { data: preview, error: previewError } = await supabase.rpc('preview_schedule_import', { p_entries: payload(rows.map(row => ({ ...row, decision:'insert' }))) })
+      const normalizedRows = rows.map(row => {
+        const pendingMatch = row.type === 'MATCH' && (!row.opponent_name?.trim() || !row.start_time)
+        const pendingType = row.type === 'NEEDS_REVIEW'
+        const pendingEnd = !row.start_time && Boolean(row.end_time)
+        if (!pendingMatch && !pendingType && !pendingEnd) return row
+        const fallbackTitle = row.competition?.trim() || categories.find(category => category.id === row.category_id)?.name || 'Actividad deportiva'
+        const notes = [row.notes?.trim(), pendingMatch || pendingType ? 'Tipo pendiente de confirmar en la imagen; guardado como actividad sin publicar.' : '', pendingEnd ? `Hora final detectada (${row.end_time}); inicio pendiente.` : ''].filter(Boolean).join('\n').slice(0, 3000)
+        return { ...row, type: pendingMatch || pendingType ? 'OTHER' as const : row.type, title: pendingMatch ? fallbackTitle : row.title.trim() || fallbackTitle, opponent_name: pendingMatch || pendingType ? null : row.opponent_name, notes: notes || null, end_time: pendingEnd ? null : row.end_time }
+      })
+      const invalid = normalizedRows.findIndex(row => row.selected && validation(row).errors.length)
+      if (invalid !== -1) { setRows(normalizedRows); setError(`Fila ${invalid + 1}: ${validation(normalizedRows[invalid]).errors.join(' ')}`); setEditing(invalid); return }
+      const venueRows = await resolveDetectedVenues(normalizedRows)
+      setRows(venueRows)
+      const { data: preview, error: previewError } = await supabase.rpc('preview_schedule_import', { p_entries: payload(venueRows.map(row => ({ ...row, decision:'insert' }))) })
       if (previewError) throw previewError
       const candidates = preview as DuplicatePreview[]
-      const entries = rows.map((row, index) => ({ ...row, decision: !row.selected ? 'skip' as const : candidates.find(item => item.index === index)?.candidates.length ? 'keep' as const : 'insert' as const, target_id:null }))
+      const entries = venueRows.map((row, index) => ({ ...row, decision: !row.selected ? 'skip' as const : candidates.find(item => item.index === index)?.candidates.length ? 'keep' as const : 'insert' as const, target_id:null }))
       const { data, error: failure } = await supabase.rpc('commit_schedule_import', { p_import_id: jobId, p_entries: payload(entries) })
       if (failure) throw failure
       clearFormDraft(formDraftKey('schedule-import', 'schedule_imports', jobId))
