@@ -301,8 +301,11 @@ export default function ScheduleImport({ userId, relations, externalVenues, resu
       const { data: preview, error: previewError } = await supabase.rpc('preview_schedule_import', { p_entries: payload(preparedRows.map(row => ({ ...row, decision:'insert' }))) })
       if (previewError) throw previewError
       const candidates = preview as DuplicatePreview[]
-      const entries = preparedRows.map((row, index) => ({ ...row, decision: !row.selected ? 'skip' as const : candidates.find(item => item.index === index)?.candidates.length ? 'keep' as const : 'insert' as const, target_id:row.selected && !candidates.find(item => item.index === index)?.candidates.length ? row.target_id || crypto.randomUUID() : null }))
-      const toSave = entries.filter((row, index) => row.selected && !candidates.find(item => item.index === index)?.candidates.length)
+      const entries = preparedRows.map((row, index) => {
+        const duplicate = Boolean(row.category_id && candidates.find(item => item.index === index)?.candidates.length)
+        return { ...row, decision: !row.selected ? 'skip' as const : duplicate ? 'keep' as const : 'insert' as const, target_id:row.selected && !duplicate ? row.target_id || crypto.randomUUID() : null }
+      })
+      const toSave = entries.filter((row, index) => row.selected && !(row.category_id && candidates.find(item => item.index === index)?.candidates.length))
       const draftEntries = entries.map(row => ({ ...row, action:'skip' }))
       const { error: draftError } = await supabase.rpc('save_schedule_import_draft', { p_import_id:jobId, p_entries:draftEntries })
       if (draftError) throw draftError
