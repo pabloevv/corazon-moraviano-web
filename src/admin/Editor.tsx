@@ -5,6 +5,7 @@ import { describeError, initialValues, makeSlug, serializeValues, validUrl, vali
 import type { Field, Row, Section } from './config';
 import { AdminModal, ConfirmDialog, DateTimePicker, SearchableSelect, TimePicker } from './components';
 import ImageUploader from './ImageUploader';
+import { clearFormDraft, formDraftKey, isStaleFormDraft, readFormDraft, writeFormDraft } from '../lib/formDrafts';
 
 function fieldGroup(field: Field, section: Section) {
   if (section.key === 'matches') {
@@ -37,6 +38,9 @@ export default function Editor({ section, row, relations, onSaved, onCancel }: {
   const privateOriginal = useRef(JSON.stringify(blankPrivate));
   const [privateLoading,setPrivateLoading] = useState(section.key === 'matches' && Boolean(row));
   const [privateError,setPrivateError] = useState(false);
+  const draftKey = useRef(formDraftKey(section.key, section.key, row?.id || 'new')).current;
+  const draftReady = useRef(false);
+  const [draftStatus, setDraftStatus] = useState('');
   useEffect(() => {
     if (section.key !== 'matches' || !row || !supabase) { setPrivateLoading(false); return; }
     let active = true;
@@ -48,9 +52,36 @@ export default function Editor({ section, row, relations, onSaved, onCancel }: {
     });
     return () => { active = false; };
   }, [section.key,row]);
+  useEffect(() => {
+    if (privateLoading || draftReady.current) return;
+    draftReady.current = true;
+    const draft = readFormDraft<{ values: FormValues; privateInfo: typeof blankPrivate; newVenue: boolean; external: typeof emptyVenue }>(draftKey);
+    if (!draft) return;
+    if (isStaleFormDraft(draft.baseUpdatedAt, typeof row?.updated_at === 'string' ? row.updated_at : null)) {
+      clearFormDraft(draftKey); setNotice('El registro cambió en el servidor; se conservó la versión más reciente.'); return;
+    }
+    setValues(draft.value.values); setPrivateInfo(draft.value.privateInfo || blankPrivate);
+    setNewVenue(Boolean(draft.value.newVenue)); setExternal(draft.value.external || emptyVenue);
+    setDraftStatus('Borrador guardado');
+  }, [draftKey, privateLoading, row]);
   const uploads = useRef<string[]>([]);
   const dirty = JSON.stringify(values) !== original.current || JSON.stringify(privateInfo) !== privateOriginal.current || newVenue || pendingImage;
+  const latestDraft = useRef({ values, privateInfo, newVenue, external, baseUpdatedAt: typeof row?.updated_at === 'string' ? row.updated_at : null, dirty });
+  latestDraft.current = { values, privateInfo, newVenue, external, baseUpdatedAt: typeof row?.updated_at === 'string' ? row.updated_at : null, dirty };
+  useEffect(() => () => {
+    const latest = latestDraft.current;
+    if (draftReady.current && latest.dirty) writeFormDraft(draftKey, { values: latest.values, privateInfo: latest.privateInfo, newVenue: latest.newVenue, external: latest.external }, latest.baseUpdatedAt);
+  }, []);
   const busy = saving || uploading || privateLoading;
+  useEffect(() => {
+    if (!draftReady.current || !dirty || saving) return;
+    setDraftStatus('Guardando borrador…');
+    const timer = window.setTimeout(() => {
+      const ok = writeFormDraft(draftKey, { values, privateInfo, newVenue, external }, typeof row?.updated_at === 'string' ? row.updated_at : null);
+      setDraftStatus(ok ? 'Borrador guardado' : 'No se pudo guardar el borrador local');
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, values, privateInfo, newVenue, external, dirty, saving, row]);
   useEffect(() => { const unload = (e: BeforeUnloadEvent) => { if (dirty || busy) e.preventDefault(); }; window.addEventListener('beforeunload',unload); return () => window.removeEventListener('beforeunload',unload); }, [dirty,busy]);
   const onPending = useCallback((value: boolean) => setPendingImage(value), []);
   const change = (key: string, value: string | boolean) => {
@@ -69,11 +100,11 @@ export default function Editor({ section, row, relations, onSaved, onCancel }: {
   };
   const cancel = async () => {
     setDiscard(false); setSaving(true);
-    try { await cleanup(false); onCancel(); }
+    try { await cleanup(false); clearFormDraft(draftKey); onCancel(); }
     catch (e) { setNotice(`No se pudieron retirar las imágenes nuevas: ${describeError(e)}. Reintentá cancelar.`); }
     finally { setSaving(false); }
   };
-  const requestClose = () => { if (busy) return; if (dirty || uploads.current.length) setDiscard(true); else onCancel(); };
+  const requestClose = () => { if (busy) return; if (dirty || uploads.current.length || readFormDraft(draftKey)) setDiscard(true); else onCancel(); };
   const save = async (event: FormEvent) => {
     event.preventDefault(); if (!supabase || busy || pendingImage || privateError) return;
     const found = validateValues(section,values);
@@ -96,6 +127,7 @@ export default function Editor({ section, row, relations, onSaved, onCancel }: {
       }
       // Old referenced images are never removed; only this editor's unused uploads.
       try { await cleanup(true); } catch { /* Saved data is authoritative; retrying save would duplicate it. */ }
+      clearFormDraft(draftKey);
       onSaved();
     } catch (e) { setNotice(describeError(e)); }
     finally { setSaving(false); }
@@ -122,5 +154,5 @@ export default function Editor({ section, row, relations, onSaved, onCancel }: {
   };
   const visible = section.fields.filter(f => section.key !== 'matches' || (f.key !== 'venue_id' || values.home_or_away === 'home') && (f.key !== 'external_venue_id' || values.home_or_away !== 'home'));
   const groups = [...new Set(visible.map(f => fieldGroup(f,section)))];
-  return <><AdminModal title={`${row ? 'Editar' : 'Crear'} ${section.singular}`} wide onClose={requestClose} busy={busy}><form onSubmit={e => void save(e)} noValidate><fieldset className="admin-form-body" disabled={busy}>{groups.map(group => <details className="admin-form-section" key={group} open={visible.some(field => fieldGroup(field,section) === group && errors[field.key]) || !["Resultados","Información adicional y publicación"].includes(group) || (group === "Resultados" && ["live","finished"].includes(String(values.status)))}><summary>{group}</summary>{section.key === 'matches' && group === 'Resultados' && <p>Programado, pospuesto o cancelado: dejá los marcadores vacíos.</p>}<div className="admin-field-grid">{visible.filter(f => fieldGroup(f,section) === group).map(field => <div key={field.key} className={`admin-field ${['textarea','image','sets'].includes(field.type || '') ? 'admin-field--wide' : ''}`}><label htmlFor={`field-${field.key}`}>{field.type !== 'boolean' && <>{field.label}{field.required && <b> *</b>}</>}</label>{renderField(field)}{field.help && <small>{field.help}</small>}{errors[field.key] && <small className="admin-field__error" id={`error-${field.key}`}>{errors[field.key]}</small>}</div>)}</div></details>)}</fieldset>{section.key === 'matches' && <details className="admin-form-section"><summary>Coordinación privada (opcional)</summary><div className="admin-field-grid"><div className="admin-field"><label htmlFor="match-call">Convocatoria</label><TimePicker id="match-call" value={privateInfo.call_time} onChange={value => setPrivateInfo({...privateInfo,call_time:value})}/></div>{(['coaches','uniform','notes'] as const).map(key => <div className="admin-field" key={key}><label htmlFor={'private-' + key}>{{coaches:'Entrenadores (separados por coma)',uniform:'Uniforme',notes:'Observaciones privadas'}[key]}</label><textarea id={'private-' + key} value={privateInfo[key]} maxLength={key === 'notes' ? 3000 : key === 'uniform' ? 250 : 2500} onChange={e => setPrivateInfo({...privateInfo,[key]:e.target.value})} disabled={busy}/></div>)}</div></details>}{notice && <p className="admin-notice" role="alert">{notice}</p>}{pendingImage && <p className="admin-notice">Aplicá «Usar imagen» o descartá el archivo antes de guardar.</p>}<div className="admin-form-actions admin-form-actions--sticky"><span>{dirty ? 'Cambios sin guardar' : 'Sin cambios pendientes'}</span><button className="admin-btn admin-btn--ghost" type="button" disabled={busy} onClick={requestClose}>Cancelar</button><button className="admin-btn admin-btn--primary" type="submit" disabled={busy || pendingImage || privateError}>{busy ? <LoaderCircle className="spin" size={17}/> : <Check size={17}/>} {saving ? 'Guardando…' : 'Guardar cambios'}</button></div></form></AdminModal>{discard && <ConfirmDialog title="¿Descartar cambios?" message="Los cambios sin guardar y las imágenes nuevas de este formulario se descartarán." onCancel={() => setDiscard(false)} onConfirm={() => void cancel()} busy={busy}/>}</>;
+  return <><AdminModal title={`${row ? 'Editar' : 'Crear'} ${section.singular}`} wide onClose={requestClose} busy={busy}><form onSubmit={e => void save(e)} noValidate><fieldset className="admin-form-body" disabled={busy}>{groups.map(group => <details className="admin-form-section" key={group} open={visible.some(field => fieldGroup(field,section) === group && errors[field.key]) || !["Resultados","Información adicional y publicación"].includes(group) || (group === "Resultados" && ["live","finished"].includes(String(values.status)))}><summary>{group}</summary>{section.key === 'matches' && group === 'Resultados' && <p>Programado, pospuesto o cancelado: dejá los marcadores vacíos.</p>}<div className="admin-field-grid">{visible.filter(f => fieldGroup(f,section) === group).map(field => <div key={field.key} className={`admin-field ${['textarea','image','sets'].includes(field.type || '') ? 'admin-field--wide' : ''}`}><label htmlFor={`field-${field.key}`}>{field.type !== 'boolean' && <>{field.label}{field.required && <b> *</b>}</>}</label>{renderField(field)}{field.help && <small>{field.help}</small>}{errors[field.key] && <small className="admin-field__error" id={`error-${field.key}`}>{errors[field.key]}</small>}</div>)}</div></details>)}</fieldset>{section.key === 'matches' && <details className="admin-form-section"><summary>Coordinación privada (opcional)</summary><div className="admin-field-grid"><div className="admin-field"><label htmlFor="match-call">Convocatoria</label><TimePicker id="match-call" value={privateInfo.call_time} onChange={value => setPrivateInfo({...privateInfo,call_time:value})}/></div>{(['coaches','uniform','notes'] as const).map(key => <div className="admin-field" key={key}><label htmlFor={'private-' + key}>{{coaches:'Entrenadores (separados por coma)',uniform:'Uniforme',notes:'Observaciones privadas'}[key]}</label><textarea id={'private-' + key} value={privateInfo[key]} maxLength={key === 'notes' ? 3000 : key === 'uniform' ? 250 : 2500} onChange={e => setPrivateInfo({...privateInfo,[key]:e.target.value})} disabled={busy}/></div>)}</div></details>}{notice && <p className="admin-notice" role="alert">{notice}</p>}{pendingImage && <p className="admin-notice">Aplicá «Usar imagen» o descartá el archivo antes de guardar.</p>}<div className="admin-form-actions admin-form-actions--sticky"><span>{draftStatus || (dirty ? 'Cambios sin guardar' : 'Sin cambios pendientes')}</span><button className="admin-btn admin-btn--ghost" type="button" disabled={busy} onClick={requestClose}>Cancelar</button><button className="admin-btn admin-btn--primary" type="submit" disabled={busy || pendingImage || privateError}>{busy ? <LoaderCircle className="spin" size={17}/> : <Check size={17}/>} {saving ? 'Guardando…' : 'Guardar cambios'}</button></div></form></AdminModal>{discard && <ConfirmDialog title="¿Descartar cambios?" message="Los cambios sin guardar y las imágenes nuevas de este formulario se descartarán." onCancel={() => setDiscard(false)} onConfirm={() => void cancel()} busy={busy}/>}</>;
 }

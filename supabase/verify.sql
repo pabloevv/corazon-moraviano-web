@@ -30,9 +30,13 @@ where schemaname = 'storage' and tablename = 'objects'
   and policyname like 'club_media_admin_%'
 order by cmd;
 
--- Historical matches are preserved. Expected: no active prune-old-matches job.
-select count(*) as expired_matches from public.matches where match_date < now() - interval '120 days';
-select jobname, schedule, command, active from cron.job where jobname = 'prune-old-matches';
+-- Dated sports history is pruned after 14 days, on a biweekly database clock.
+select last_run_at, last_run_at + interval '14 days' as next_purge_after
+from private.sports_retention_clock where singleton;
+select jobname, schedule, command, active from cron.job where jobname = 'prune-old-sports-history';
+select to_regprocedure('public.save_schedule_import_draft(uuid,jsonb)') as save_import_draft,
+       to_regprocedure('public.clear_schedule_import_draft(uuid)') as clear_import_draft,
+       to_regprocedure('public.prune_old_matches()') as purge_function;
 
 -- Anonymous browsing should see the initial public categories/settings.
 -- The temporary role change is rolled back; this makes no data changes.

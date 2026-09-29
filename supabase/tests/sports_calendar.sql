@@ -43,6 +43,10 @@ do $$ declare match_id uuid; away_id uuid; total integer; response jsonb; entry 
     raise exception 'ASSERT: accepted missing set points';
   exception when others then if sqlerrm like 'ASSERT:%' then raise; end if; end;
   entry:='{"type":"TRAINING","category_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","category":"QA Calendar","date":"2026-09-29","call_time":"17:15","start_time":"17:20","end_time":"18:50","venue_id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","venue":"QA home","title":"QA Training","coaches":["Private coach"],"notes":"PRIVATE","uniform":"PRIVATE","action":"insert"}';
+  perform public.save_schedule_import_draft(extraction_job.id,jsonb_build_array(entry));
+  if not exists(select 1 from public.schedule_imports where id=extraction_job.id and reviewed_entries=jsonb_build_array(entry)) then raise exception 'ASSERT: import draft was not saved'; end if;
+  perform public.clear_schedule_import_draft(extraction_job.id);
+  if exists(select 1 from public.schedule_imports where id=extraction_job.id and reviewed_entries is not null) then raise exception 'ASSERT: import draft was not cleared'; end if;
   response:=public.commit_schedule_import('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',jsonb_build_array(entry));
   if response->>'inserted'<>'1' then raise exception 'ASSERT: incorrect import summary'; end if;
   select id into target from public.sports_activities where title='QA Training';
@@ -76,6 +80,30 @@ do $$ declare match_id uuid; away_id uuid; total integer; response jsonb; entry 
   if exists(select 1 from public.matches where id=match_id) then raise exception 'ASSERT: delete failed'; end if;
 end $$;
 reset role;
+-- Retention clock gates execution to one purge per full 14 days.
+insert into public.matches(id,opponent_name,match_date) values
+  ('dddddddd-dddd-4ddd-8ddd-ddddddddddd1','QA expired','now'::timestamptz-interval '16 days'),
+  ('dddddddd-dddd-4ddd-8ddd-ddddddddddd2','QA upcoming','now'::timestamptz+interval '16 days');
+insert into public.events(id,title,slug,start_date,is_published) values
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1','QA expired event','qa-expired-retention','now'::timestamptz-interval '16 days',true),
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2','QA upcoming event','qa-upcoming-retention','now'::timestamptz+interval '16 days',true);
+insert into public.sports_activities(id,type,title,category_id,date,start_time,is_published) values
+  ('ffffffff-ffff-4fff-8fff-fffffffffff1','training','QA expired training','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',(now() at time zone 'America/Costa_Rica')::date-16,'09:00',false),
+  ('ffffffff-ffff-4fff-8fff-fffffffffff2','training','QA upcoming training','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',(now() at time zone 'America/Costa_Rica')::date+16,'09:00',false);
+do $$ begin
+  perform public.prune_old_matches();
+  if not exists(select 1 from public.matches where id='dddddddd-dddd-4ddd-8ddd-ddddddddddd1') then raise exception 'ASSERT: ran before 14 days'; end if;
+end $$;
+update private.sports_retention_clock set last_run_at=now()-interval '15 days' where singleton;
+select public.prune_old_matches();
+do $$ begin
+  if exists(select 1 from public.matches where id='dddddddd-dddd-4ddd-8ddd-ddddddddddd1') then raise exception 'ASSERT: expired match retained'; end if;
+  if exists(select 1 from public.events where id='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1') then raise exception 'ASSERT: expired event retained'; end if;
+  if exists(select 1 from public.sports_activities where id='ffffffff-ffff-4fff-8fff-fffffffffff1') then raise exception 'ASSERT: expired activity retained'; end if;
+  if not exists(select 1 from public.matches where id='dddddddd-dddd-4ddd-8ddd-ddddddddddd2') then raise exception 'ASSERT: upcoming match deleted'; end if;
+  if not exists(select 1 from public.events where id='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2') then raise exception 'ASSERT: upcoming event deleted'; end if;
+  if not exists(select 1 from public.sports_activities where id='ffffffff-ffff-4fff-8fff-fffffffffff2') then raise exception 'ASSERT: upcoming activity deleted'; end if;
+end $$;
 set local request.jwt.claim.sub='11111111-1111-4111-8111-111111111111';
 set local role authenticated;
 do $$ begin
@@ -92,6 +120,10 @@ do $$ begin
   begin
     perform public.commit_schedule_import('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','[]');
     raise exception 'ASSERT: member committed import';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.save_schedule_import_draft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab','[]');
+    raise exception 'ASSERT: member saved import draft';
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;

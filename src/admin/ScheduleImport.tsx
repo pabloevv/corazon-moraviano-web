@@ -7,6 +7,7 @@ import type { Corners } from '../lib/ocr/browser'
 import type { Row } from './config'
 import { describeError, validateImage, validUrl } from './form'
 import { AdminModal, ConfirmDialog, DateTimePicker, SearchableSelect, TimePicker } from './components'
+import { clearFormDraft, formDraftKey, readFormDraft, writeFormDraft } from '../lib/formDrafts'
 
 type Alias = { id: string; alias: string; category_id: string }
 type ReviewRow = ReviewedScheduleEntry & { selected: boolean; decision: 'insert' | 'keep' | 'update' | 'skip' }
@@ -26,8 +27,12 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
   const [venueDraft, setVenueDraft] = useState({ name: '', address: '', province: '', canton: '', google_maps_url: '' })
   const [aliasDraft, setAliasDraft] = useState(''), [aliasCategory, setAliasCategory] = useState(''), [showAliases, setShowAliases] = useState(false)
   const [removingAlias, setRemovingAlias] = useState<Alias | null>(null)
+  const [draftState,setDraftState]=useState<'saved'|'saving'|'error'>('saved')
+  const savedDraft=useRef('[]'),draftQueue=useRef(Promise.resolve()),draftEpoch=useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const localPreview = useRef('')
+  const latestImportDraft = useRef({ rows, jobId, step })
+  latestImportDraft.current = { rows, jobId, step }
   const analysisController = useRef<AbortController | null>(null)
   const pendingExtraction = useRef<ExtractedSchedule | null>(null)
   const [correctPerspective,setCorrectPerspective] = useState(false)
@@ -45,13 +50,18 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
       if (aliasResult.error || historyResult.error) setError(describeError(aliasResult.error || historyResult.error))
       else { setAliases((aliasResult.data || []) as Alias[]); setHistory((historyResult.data || []) as Row[]) }
     })
-    return () => { analysisController.current?.abort(); if (localPreview.current) URL.revokeObjectURL(localPreview.current) }
+    return () => {
+      analysisController.current?.abort()
+      const draft = latestImportDraft.current
+      if (draft.jobId && draft.rows.length && draft.step !== 'done') writeFormDraft(formDraftKey('schedule-import','schedule_imports',draft.jobId), draft.rows, null)
+      if (localPreview.current) URL.revokeObjectURL(localPreview.current)
+    }
   }, [])
   useEffect(() => {
-    const prevent = (event: BeforeUnloadEvent) => { if (rows.length && step !== 'done') { event.preventDefault(); event.returnValue = '' } }
+    const prevent = (event: BeforeUnloadEvent) => { if (step !== 'done' && (draftState!=='saved'||busy)) { event.preventDefault(); event.returnValue = '' } }
     window.addEventListener('beforeunload', prevent); return () => window.removeEventListener('beforeunload', prevent)
-  }, [rows.length, step])
-  const close = () => rows.length && step !== 'done' ? setDiscard(true) : onClose()
+  }, [draftState,busy,step])
+  const close = () => step!=='done'&&(draftState!=='saved'||busy) ? setDiscard(true) : onClose()
   const chooseFile = async (chosen?: File) => {
     if (!chosen || busy) return
     setError('')
@@ -65,17 +75,26 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
     } catch (failure) { setError(describeError(failure)) }
   }
   const drop = (event: DragEvent) => { event.preventDefault(); void chooseFile(event.dataTransfer.files[0]) }
-  const startReview = (parsed: ExtractedSchedule, id: string) => {
+  const startReview = (parsed: ExtractedSchedule, id: string, savedRows?: unknown, syncDraft = false) => {
     setExtraction(parsed); setJobId(id)
-    setRows(parsed.entries.map(entry => {
+    const fresh: ReviewRow[]=parsed.entries.map(entry => {
       const matches = [...internalVenues, ...external].filter(venue => entry.venue && normalizeScheduleName(str(venue.name)) === normalizeScheduleName(entry.venue))
       const venue = matches.length === 1 ? matches[0] : null
-      return { ...entry, category_id: matchScheduleCategory(entry.category, categories, aliases), venue_id: venue && internalVenues.some(item => item.id === venue.id) ? venue.id : null, external_venue_id: venue && external.some(item => item.id === venue.id) ? venue.id : null, title: entry.type === 'TRAINING' ? 'Entrenamiento' : entry.competition || (entry.type === 'MATCH' ? `vs. ${entry.opponent_name || ''}` : 'Actividad deportiva'), home_or_away: 'neutral', action: 'insert', target_id: null, selected: true, decision: 'insert' }
-    }))
+      return { ...entry, category_id: matchScheduleCategory(entry.category, categories, aliases), venue_id: venue && internalVenues.some(item => item.id === venue.id) ? venue.id : null, external_venue_id: venue && external.some(item => item.id === venue.id) ? venue.id : null, title: entry.type === 'TRAINING' ? 'Entrenamiento' : entry.competition || (entry.type === 'MATCH' ? `vs. ${entry.opponent_name || ''}` : 'Actividad deportiva'), home_or_away: 'neutral' as const, action: 'insert' as const, target_id: null, selected: true, decision: 'insert' as const }
+    })
+    const restored: ReviewRow[]=Array.isArray(savedRows)?fresh.map((row,index)=>{
+      const saved=savedRows[index]
+      if(!saved||typeof saved!=='object'||Array.isArray(saved))return row
+      const values=saved as Partial<ReviewRow>
+      const homeOrAway = ['home','away','neutral'].includes(String(values.home_or_away)) ? values.home_or_away! : row.home_or_away
+      const decision: ReviewRow['decision'] = ['insert','keep','update','skip'].includes(String(values.decision)) ? values.decision as ReviewRow['decision'] : row.decision
+      return {...row,...values,home_or_away:homeOrAway,selected:values.selected!==false,decision}
+    }):fresh
+    setRows(restored);savedDraft.current=syncDraft?'[]':JSON.stringify(restored);setDraftState('saved')
     setStep('review'); setReviewed(false); setEditing(0)
   }
   const persistSource = async (extracted: ExtractedSchedule) => {
-    if (!supabase) throw new Error('OCR completado localmente. Para guardar: configurá Supabase y aplicá la migración de Fechas. Esta vista previa no guarda datos.')
+    if (!supabase) throw new Error('OCR completado localmente. Para guardar: configurá Supabase y aplicá las migraciones de Fechas y borradores. Esta vista previa no guarda datos.')
     if (!file) throw new Error('Seleccioná la imagen original nuevamente.')
     const client = supabase
     setMessage('Guardando imagen original privada y extracción…')
@@ -101,6 +120,31 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
     catch(failure){setError(describeError(failure))}
     finally{setBusy(false);setMessage('')}
   }
+  const saveDraft=(draftRows=rows)=>{
+    if(!supabase||!jobId){setError('Configurá Supabase y guardá la imagen antes de guardar el borrador.');return Promise.resolve(false)}
+    const snapshot=JSON.stringify(draftRows)
+    writeFormDraft(formDraftKey('schedule-import', 'schedule_imports', jobId), draftRows, null)
+    if(snapshot===savedDraft.current)return Promise.resolve(true)
+    const epoch=++draftEpoch.current;setDraftState('saving')
+    const client=supabase
+    const task=draftQueue.current.then(async()=>{
+      const {error:failure}=await client.rpc('save_schedule_import_draft',{p_import_id:jobId,p_entries:draftRows})
+      if(failure)throw failure
+      savedDraft.current=snapshot
+      if(epoch===draftEpoch.current){setDraftState('saved');setError('')}
+      return true
+    }).catch(failure=>{if(epoch===draftEpoch.current){setDraftState('error');setError('Borrador no guardado. '+describeError(failure))}return false})
+    draftQueue.current=task.then(()=>undefined)
+    return task
+  }
+  useEffect(()=>{
+    if(!jobId||!rows.length||step==='done'||step==='upload')return
+    const snapshot=JSON.stringify(rows)
+    if(snapshot===savedDraft.current){setDraftState('saved');return}
+    setDraftState('saving')
+    const timer=window.setTimeout(()=>{void saveDraft(rows)},700)
+    return()=>window.clearTimeout(timer)
+  },[rows,jobId,step])
   const process = async () => {
     if (!file || busy) return
     setBusy(true); setError(''); setMessage('Preparando OCR local…')
@@ -121,11 +165,15 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
     if (!supabase) return
     setBusy(true); setError('')
     try {
-      const { data, error: queryError } = await supabase.from('schedule_imports').select('id,storage_path,extraction').eq('id', job.id).eq('status', 'review').single()
+      const { data, error: queryError } = await supabase.from('schedule_imports').select('id,storage_path,extraction,reviewed_entries,updated_at').eq('id', job.id).eq('status', 'review').single()
       if (queryError) throw queryError
       const signed = await supabase.storage.from('schedule-sources').createSignedUrl(data.storage_path, 3600)
       if (signed.error) throw signed.error
-      setPreview(signed.data.signedUrl); setStoragePath(data.storage_path); startReview(parseScheduleExtraction(data.extraction), data.id)
+      const localDraft=readFormDraft<ReviewRow[]>(formDraftKey('schedule-import','schedule_imports',data.id))
+      const serverRows=data.reviewed_entries
+      const localIsNewer=Boolean(localDraft && localDraft.savedAt > Date.parse(str(data.updated_at)))
+      const restoredRows=localIsNewer?localDraft?.value:serverRows||localDraft?.value
+      setPreview(signed.data.signedUrl); setStoragePath(data.storage_path); startReview(parseScheduleExtraction(data.extraction), data.id, restoredRows, localIsNewer)
     } catch (failure) { setError(describeError(failure)) } finally { setBusy(false) }
   }
   const update = (index: number, values: Partial<ReviewRow>) => { setRows(previous => previous.map((row, i) => i === index ? { ...row, ...values, action: 'insert', target_id: null, decision: 'insert' } : row)); setReviewed(false); setDuplicates([]); setStep('review') }
@@ -162,8 +210,19 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
     try {
       const { data, error: failure } = await supabase.rpc('commit_schedule_import', { p_import_id: jobId, p_entries: payload() })
       if (failure) throw failure
+      clearFormDraft(formDraftKey('schedule-import', 'schedule_imports', jobId))
       setResult(data as ImportResult); setStep('done'); onImported()
     } catch (failure) { setError(describeError(failure)) } finally { setBusy(false) }
+  }
+  const discardReview = async () => {
+    if (jobId && supabase) {
+      setBusy(true)
+      const { error: failure } = await supabase.rpc('clear_schedule_import_draft', { p_import_id: jobId })
+      setBusy(false)
+      if (failure) { setError(describeError(failure)); return }
+      clearFormDraft(formDraftKey('schedule-import', 'schedule_imports', jobId))
+    }
+    setDiscard(false); onClose()
   }
   const saveAlias = async () => {
     if (!supabase || !aliasDraft.trim() || !aliasCategory) return
@@ -211,8 +270,8 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
       </div></div>
       {step === 'review' && <><button className="schedule-text-button" onClick={() => setShowAliases(!showAliases)} aria-expanded={showAliases}>Administrar equivalencias de categorías</button>{showAliases && <section className="schedule-aliases"><h3>Equivalencias</h3><p>Una variante de nombre apunta a una categoría existente. No se crean categorías automáticamente.</p><div className="admin-field-grid"><div className="admin-field"><label htmlFor="alias-name">Nombre alternativo</label><input id="alias-name" value={aliasDraft} onChange={event => setAliasDraft(event.target.value)} maxLength={250}/></div><div className="admin-field"><label htmlFor="alias-category">Categoría</label><SearchableSelect id="alias-category" value={aliasCategory} onChange={setAliasCategory} options={categoryOptions}/></div></div><button className="admin-btn admin-btn--ghost" disabled={busy || !aliasDraft.trim() || !aliasCategory} onClick={() => void saveAlias()}>Guardar equivalencia</button><ul>{aliases.map(alias => <li key={alias.id}>{alias.alias} → {categories.find(category => category.id === alias.category_id)?.name}<button className="admin-icon" aria-label={`Eliminar equivalencia ${alias.alias}`} disabled={busy} onClick={() => setRemovingAlias(alias)}><X size={13}/></button></li>)}</ul></section>}</>}
       {step === 'duplicates' && <div className="schedule-final-review"><p><strong>{rows.filter(row => row.selected && row.decision === 'insert').length} nuevas · {rows.filter(row => row.selected && row.decision === 'update').length} actualizadas · {rows.filter(row => !row.selected || ['keep', 'skip'].includes(row.decision)).length} omitidas</strong></p><p>Se guardarán como borradores. Las actualizaciones sustituyen los datos del horario y retiran su publicación hasta nueva revisión. El archivo y los datos administrativos se mantienen privados.</p><label className="admin-check"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)}/>Comparé las actividades con la imagen y confirmo esta importación.</label></div>}
-      <div className="admin-form-actions"><button className="admin-btn admin-btn--ghost" disabled={busy} onClick={step === 'duplicates' ? () => { setStep('review'); setReviewed(false) } : close}>{step === 'duplicates' ? 'Volver a revisión' : 'Cerrar sin importar'}</button>{step === 'review' ? <button className="admin-btn admin-btn--primary" disabled={busy || !selectedCount} onClick={() => void checkDuplicates()}>{busy ? 'Comprobando…' : 'Revisar duplicados'}</button> : <button className="admin-btn admin-btn--primary" disabled={busy || !reviewed} onClick={() => void commit()}>{busy ? 'Guardando…' : 'Confirmar importación'}</button>}</div>
+      <div className="admin-form-actions"><span aria-live="polite">{draftState === 'saved' ? (jobId && rows.length ? 'Borrador guardado' : '') : draftState === 'saving' ? 'Guardando borrador…' : 'Borrador local conservado; falta sincronizar'}</span><button className="admin-btn admin-btn--ghost" disabled={busy} onClick={step === 'duplicates' ? () => { setStep('review'); setReviewed(false) } : close}>{step === 'duplicates' ? 'Volver a revisión' : 'Cerrar sin importar'}</button>{jobId && <button className="admin-btn admin-btn--ghost" disabled={busy} onClick={() => setDiscard(true)}>Descartar borrador</button>}{step === 'review' ? <button className="admin-btn admin-btn--primary" disabled={busy || !selectedCount} onClick={() => void checkDuplicates()}>{busy ? 'Comprobando…' : 'Revisar duplicados'}</button> : <button className="admin-btn admin-btn--primary" disabled={busy || !reviewed} onClick={() => void commit()}>{busy ? 'Guardando…' : 'Confirmar importación'}</button>}</div>
     </>}
     {step === 'done' && result && <div className="schedule-import-result"><Check size={42}/><h3>Horario importado</h3><p>{result.inserted} creadas · {result.updated} actualizadas · {result.skipped} omitidas</p><p>Actividades disponibles en Fechas. Partidos disponibles también en Partidos. Revisá y publicá cuando corresponda.</p><button className="admin-btn admin-btn--primary" onClick={onClose}>Volver a Fechas</button></div>}
-  </AdminModal>{removingAlias && <ConfirmDialog title="Eliminar equivalencia" message={'Se eliminará la equivalencia “' + removingAlias.alias + '”. Los registros ya importados se conservan.'} onCancel={() => setRemovingAlias(null)} onConfirm={() => void deleteAlias(removingAlias)} busy={busy}/>} {discard && <ConfirmDialog title="Cerrar revisión" message={jobId ? 'Las correcciones no se guardaron. La imagen y extracción originales seguirán disponibles. ¿Querés cerrar?' : 'Esta extracción y sus correcciones existen solo en esta ventana. Cerrar descartará la revisión. ¿Querés cerrar?'} onConfirm={onClose} onCancel={() => setDiscard(false)}/>} {addingVenue && <AdminModal title="Registrar sede externa" onClose={() => setAddingVenue(false)} busy={busy}><p>Se guardará como sede externa reutilizable.</p><div className="admin-field-grid">{(Object.keys(venueDraft) as Array<keyof typeof venueDraft>).map(key => <div className="admin-field" key={key}><label htmlFor={`venue-${key}`}>{({ name: 'Nombre *', address: 'Dirección', province: 'Provincia', canton: 'Cantón', google_maps_url: 'Enlace a Google Maps' })[key]}</label><input id={`venue-${key}`} type={key === 'google_maps_url' ? 'url' : 'text'} value={venueDraft[key]} onChange={event => setVenueDraft(previous => ({ ...previous, [key]: event.target.value }))} maxLength={500}/></div>)}</div>{error && <p className="admin-notice" role="alert">{error}</p>}<div className="admin-form-actions"><button className="admin-btn admin-btn--ghost" onClick={() => setAddingVenue(false)} disabled={busy}>Cancelar</button><button className="admin-btn admin-btn--primary" onClick={() => void saveVenue()} disabled={busy}>Guardar sede externa</button></div></AdminModal>}</>
+  </AdminModal>{removingAlias && <ConfirmDialog title="Eliminar equivalencia" message={'Se eliminará la equivalencia “' + removingAlias.alias + '”. Los registros ya importados se conservan.'} onCancel={() => setRemovingAlias(null)} onConfirm={() => void deleteAlias(removingAlias)} busy={busy}/>} {discard && <ConfirmDialog title="Cerrar revisión" message={jobId ? 'Se borrarán las correcciones guardadas; la extracción e imagen originales seguirán disponibles para empezar de nuevo. ¿Descartar el borrador?' : 'Esta extracción y sus correcciones existen solo en esta ventana. Cerrar descartará la revisión. ¿Querés continuar?'} onConfirm={() => void discardReview()} onCancel={() => setDiscard(false)} busy={busy}/>} {addingVenue && <AdminModal title="Registrar sede externa" onClose={() => setAddingVenue(false)} busy={busy}><p>Se guardará como sede externa reutilizable.</p><div className="admin-field-grid">{(Object.keys(venueDraft) as Array<keyof typeof venueDraft>).map(key => <div className="admin-field" key={key}><label htmlFor={`venue-${key}`}>{({ name: 'Nombre *', address: 'Dirección', province: 'Provincia', canton: 'Cantón', google_maps_url: 'Enlace a Google Maps' })[key]}</label><input id={`venue-${key}`} type={key === 'google_maps_url' ? 'url' : 'text'} value={venueDraft[key]} onChange={event => setVenueDraft(previous => ({ ...previous, [key]: event.target.value }))} maxLength={500}/></div>)}</div>{error && <p className="admin-notice" role="alert">{error}</p>}<div className="admin-form-actions"><button className="admin-btn admin-btn--ghost" onClick={() => setAddingVenue(false)} disabled={busy}>Cancelar</button><button className="admin-btn admin-btn--primary" onClick={() => void saveVenue()} disabled={busy}>Guardar sede externa</button></div></AdminModal>}</>
 }
