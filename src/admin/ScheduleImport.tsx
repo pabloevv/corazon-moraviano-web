@@ -243,7 +243,7 @@ export default function ScheduleImport({ userId, relations, externalVenues, resu
     const valid = validateScheduleEntry(row, row.category_id)
     const errors = [...valid.errors]
     if (!row.date) errors.push('Completá la fecha.')
-    if (!row.category_id) errors.push('Elegí una categoría existente.')
+    if (!row.category_id && row.type === 'MATCH') errors.push('Un partido necesita una categoría existente.')
     if (!row.title.trim()) errors.push('Completá el título.')
     const status: 'invalid' | 'review' | 'complete' = valid.errors.length ? 'invalid' : errors.length || valid.warnings.length ? 'review' : 'complete'
     return { ...valid, errors, status }
@@ -287,25 +287,37 @@ export default function ScheduleImport({ userId, relations, externalVenues, resu
       const normalizedRows = rows.map(row => {
         const pendingMatch = row.type === 'MATCH' && (!row.opponent_name?.trim() || !row.start_time)
         const pendingType = row.type === 'NEEDS_REVIEW'
+        const pendingCategory = !row.category_id
         const pendingEnd = !row.start_time && Boolean(row.end_time)
-        if (!pendingMatch && !pendingType && !pendingEnd) return row
+        if (!pendingMatch && !pendingType && !pendingEnd && !pendingCategory) return row
         const fallbackTitle = row.competition?.trim() || categories.find(category => category.id === row.category_id)?.name || 'Actividad deportiva'
-        const notes = [row.notes?.trim(), pendingMatch || pendingType ? 'Tipo pendiente de confirmar en la imagen; guardado como actividad sin publicar.' : '', pendingEnd ? `Hora final detectada (${row.end_time}); inicio pendiente.` : ''].filter(Boolean).join('\n').slice(0, 3000)
-        return { ...row, type: pendingMatch || pendingType ? 'OTHER' as const : row.type, title: pendingMatch ? fallbackTitle : row.title.trim() || fallbackTitle, opponent_name: pendingMatch || pendingType ? null : row.opponent_name, notes: notes || null, end_time: pendingEnd ? null : row.end_time }
+        const notes = [row.notes?.trim(), pendingMatch || pendingType ? 'Tipo pendiente de confirmar en la imagen; guardado como actividad sin publicar.' : '', pendingCategory ? `Categoría pendiente de asignar (${row.category || 'no detectada'}); guardado como actividad sin publicar.` : '', pendingEnd ? `Hora final detectada (${row.end_time}); inicio pendiente.` : ''].filter(Boolean).join('\n').slice(0, 3000)
+        return { ...row, type: pendingMatch || pendingType || pendingCategory ? 'OTHER' as const : row.type, title: pendingMatch || pendingCategory ? fallbackTitle : row.title.trim() || fallbackTitle, opponent_name: pendingMatch || pendingType || pendingCategory ? null : row.opponent_name, notes: notes || null, end_time: pendingEnd ? null : row.end_time }
       })
       const invalid = normalizedRows.findIndex(row => row.selected && validation(row).errors.length)
       if (invalid !== -1) { setRows(normalizedRows); setError(`Fila ${invalid + 1}: ${validation(normalizedRows[invalid]).errors.join(' ')}`); setEditing(invalid); return }
       const venueRows = await resolveDetectedVenues(normalizedRows)
-      setRows(venueRows)
-      const { data: preview, error: previewError } = await supabase.rpc('preview_schedule_import', { p_entries: payload(venueRows.map(row => ({ ...row, decision:'insert' }))) })
+      const preparedRows = venueRows.map(row => row.selected && !row.category_id ? { ...row, type:'OTHER' as const, opponent_name:null, title:row.title.trim() || row.competition?.trim() || 'Actividad deportiva', target_id:row.target_id || crypto.randomUUID(), notes:[row.notes?.trim(), `Categoría pendiente de asignar (${row.category || 'no detectada'}); guardado como actividad sin publicar.`].filter(Boolean).join('\n').slice(0,3000) } : row)
+      setRows(preparedRows)
+      const unclassified = preparedRows.filter(row => row.selected && !row.category_id)
+      if (unclassified.length) {
+        const draftEntries = preparedRows.map(row => ({ ...row, action: row.selected && !row.category_id ? 'skip' : row.selected ? 'insert' : 'skip' }))
+        const { error: draftError } = await supabase.rpc('save_schedule_import_draft', { p_import_id:jobId, p_entries:draftEntries })
+        if (draftError) throw draftError
+        for (const row of unclassified) {
+          const { error: saveError } = await supabase.rpc('save_sports_activity', { p_activity:{ type:'other', title:row.title, category_id:null, date:row.date, start_time:row.start_time, end_time:row.end_time, venue_id:row.venue_id, external_venue_id:row.external_venue_id, court:row.court, competition:row.competition, status:'scheduled', is_published:false }, p_private:{ call_time:row.call_time, coaches:row.coaches, notes:row.notes, uniform:row.uniform }, p_id:row.target_id })
+          if (saveError) throw saveError
+        }
+      }
+      const { data: preview, error: previewError } = await supabase.rpc('preview_schedule_import', { p_entries: payload(preparedRows.map(row => ({ ...row, decision:row.selected && !row.category_id ? 'skip' : 'insert' }))) })
       if (previewError) throw previewError
       const candidates = preview as DuplicatePreview[]
-      const entries = venueRows.map((row, index) => ({ ...row, decision: !row.selected ? 'skip' as const : candidates.find(item => item.index === index)?.candidates.length ? 'keep' as const : 'insert' as const, target_id:null }))
+      const entries = preparedRows.map((row, index) => ({ ...row, decision: !row.selected || !row.category_id ? 'skip' as const : candidates.find(item => item.index === index)?.candidates.length ? 'keep' as const : 'insert' as const, target_id:row.selected && !row.category_id ? row.target_id : null }))
       const { data, error: failure } = await supabase.rpc('commit_schedule_import', { p_import_id: jobId, p_entries: payload(entries) })
       if (failure) throw failure
       clearFormDraft(formDraftKey('schedule-import', 'schedule_imports', jobId))
       setRows(entries)
-      setResult(data as ImportResult); setStep('done'); onImported()
+      setResult({ ...(data as ImportResult), inserted:(data as ImportResult).inserted + unclassified.length }); setStep('done'); onImported()
     } catch (failure) { setError(describeError(failure)) } finally { setBusy(false) }
   }
   const discardReview = async () => {
