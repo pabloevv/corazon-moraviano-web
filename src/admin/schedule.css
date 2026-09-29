@@ -2,3 +2,38 @@
 @media(max-width:1100px){.schedule-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.schedule-import-review{grid-template-columns:minmax(220px,.75fr) minmax(0,1.25fr)}.schedule-import-review .admin-field-grid{grid-template-columns:1fr}.schedule-list section>div{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.schedule-actions{justify-content:flex-start}.schedule-import-review{display:flex;flex-direction:column}.schedule-original{position:static;width:100%}.schedule-original img{max-height:230px}.schedule-review-records{width:100%}.schedule-import-steps{gap:2px;font-size:.61rem}.schedule-import-steps li{padding:9px 3px}.schedule-list section>div{grid-template-columns:1fr}.schedule-filters{padding:12px;gap:10px}.schedule-detail dl{grid-template-columns:1fr}.schedule-legend>small{width:100%;margin:7px 0 0}.schedule-navigation>strong{width:100%;margin:6px 0}.schedule-final-review .admin-check{align-items:flex-start}.schedule-grid--week{min-width:1000px}}
 @media(prefers-reduced-motion:reduce){.schedule .spin{animation:none}}
+
+.schedule-compare-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.schedule-compare-head h3{font-size:.85rem;margin:0}
+.schedule-compare-head small{display:block;margin-top:4px;color:#68818b;font-size:.67rem}
+.schedule-original{min-width:0}
+.schedule-image-tools{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.schedule-image-tools button{display:grid;place-items:center;width:30px;height:30px;border:1px solid #b9cfd3;background:white;color:#244b71;cursor:pointer}
+.schedule-image-tools button:disabled{opacity:.45;cursor:default}
+.schedule-image-tools span{font-size:.67rem;font-weight:800;min-width:36px;text-align:center}
+.schedule-image-viewport{max-height:62vh;overflow:auto;background:#dce6e9;touch-action:pan-x pan-y;cursor:grab}
+.schedule-image-viewport:active{cursor:grabbing}
+.schedule-image-stage{position:relative;line-height:0;max-width:none}
+.schedule-image-stage img{display:block;width:100%;height:auto;max-height:none;object-fit:initial;user-select:none}
+.schedule-image-highlight{position:absolute;border:3px solid #ed4371;background:#ed437133;box-shadow:0 0 0 2px white;pointer-events:none}
+.schedule-original:fullscreen{padding:20px;background:#edf4f5;overflow:auto}
+.schedule-original:fullscreen .schedule-image-viewport{max-height:calc(100vh - 110px)}
+.schedule-generated{display:grid;gap:16px;max-height:65vh;overflow:auto}
+.schedule-generated-day h4{margin:0 0 8px;padding:8px 10px;background:#244b71;color:white;font-size:.7rem;text-transform:capitalize}
+.schedule-generated-card{padding:13px 14px;margin-bottom:10px;background:#fff;border:1px solid #d8e7e8;border-left:5px solid #c6d8e1;font-size:.7rem}
+.schedule-generated-card--review{background:#fffcf4}.schedule-generated-card--invalid{background:#fff6f7}
+.schedule-generated-card.is-selected{outline:2px solid #1e73b6}.schedule-generated-card.is-skipped{opacity:.65}
+.schedule-generated-card__top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.schedule-generated-card__top label{display:flex;align-items:center;gap:5px;font-weight:800}
+.schedule-generated-card>strong{font-size:.82rem}.schedule-generated-card__type{margin:5px 0 10px;font-weight:700}
+.schedule-generated-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.schedule-generated-card dt{font-size:.62rem;text-transform:uppercase;font-weight:800;color:#5d7785}
+.schedule-generated-card dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.schedule-generated-card__actions{display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #e2ebec;margin-top:13px;padding-top:10px}
+.schedule-generated-card__actions button{border:0;background:none;color:#1e73b6;text-decoration:underline;font:700 .67rem 'Montserrat',sans-serif;cursor:pointer;padding:4px}
+.schedule-generated-card__actions button:last-child{color:#b42d4b}
+.schedule-generated-card__actions button:disabled{opacity:.5;cursor:default}
+.schedule-review-details{margin-top:18px}
+.schedule-review-summary{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px;padding:14px;background:#edf6f3}
+.schedule-review-summary span{padding:6px 9px;background:white;border:1px solid #d8e7e8;font-size:.68rem;font-weight:800}
+@media(max-width:700px){.schedule-compare-head{flex-wrap:wrap}.schedule-image-viewport,.schedule-generated{max-height:45vh}.schedule-generated-card dl{grid-template-columns:1fr}}
