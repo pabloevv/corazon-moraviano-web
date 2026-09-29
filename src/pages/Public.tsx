@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useParams } from 'react-router-dom';
 import { ArrowDownRight, ArrowLeft, ArrowRight, CalendarDays, ChevronDown, Clock3, ExternalLink, Instagram, MapPin, Menu, Phone, Trophy, X } from 'lucide-react';
-import { formatDate, isHttpUrl, useContent, type Category, type Event, type Match, type Article } from '../lib/content';
+import { formatDate, isHttpUrl, useContent, type Category, type Event, type Match, type Article, type PublicActivity, type SocialPost, usePublicCalendar } from '../lib/content';
+import { addDays, costaRicaDay, displayDay, displayTime } from '../lib/calendar';
+import { activityStatus, activityType, publicAgenda } from '../lib/publicSchedule';
+import { getSocialPostUrl, socialCoverSources, socialFormatLabel } from '../lib/social';
 
 const LOGO_COLOR = '/images/logo.png';
 const LOGO_BLACK = '/images/logo-black.png';
 const LOGO_WHITE = '/images/logo-white.png';
 const CR = 'Moravia, Costa Rica';
-const NAV = [['/', 'Inicio'], ['/nosotros', 'Nosotros'], ['/cuerpo-tecnico', 'Cuerpo técnico'], ['/categorias', 'Categorías'], ['/partidos', 'Partidos'], ['/eventos', 'Eventos'], ['/noticias', 'Noticias'], ['/contacto', 'Contacto']];
+const NAV = [['/', 'Inicio'], ['/nosotros', 'Nosotros'], ['/cuerpo-tecnico', 'Cuerpo técnico'], ['/categorias', 'Categorías'], ['/fechas', 'Fechas'], ['/partidos', 'Partidos'], ['/eventos', 'Eventos'], ['/noticias', 'Noticias'], ['/contacto', 'Contacto']];
 
 function Meta({ title, description }: { title: string; description: string }) {
   const location = useLocation();
@@ -67,7 +70,7 @@ function Header() {
 function Footer() {
   const { categories, settings } = useContent();
   const phone = settings.phone?.replace(/[^+\d]/g, '') || '+50688975052';
-  return <footer className="site-footer" itemScope itemType="https://schema.org/SportsOrganization"><meta itemProp="name" content="AD Voleibol Corazón Moraviano"/><meta itemProp="sport" content="Volleyball"/><meta itemProp="areaServed" content="Moravia, Costa Rica"/><div className="container footer-grid"><div className="footer-brand"><Link to="/"><img itemProp="logo" src={LOGO_WHITE} alt="Logo de Corazón Moraviano" width="92" height="92"/></Link><strong>CORAZÓN<br/>MORAVIANO</strong><p>Voleibol es nuestra pasión.<br/>{CR}</p></div><div><h3>Explorá</h3>{NAV.slice(1, 7).map(([to,label]) => <Link key={to} to={to}>{label}</Link>)}</div><div><h3>El club</h3><Link to="/inscripciones">Inscripciones</Link><Link to="/contacto">Contacto</Link>{categories.items.slice(0, 3).map(cat => <Link key={cat.id} to={`/categorias/${cat.slug}`}>{cat.name}</Link>)}</div><div><h3>Hablemos</h3><a itemProp="telephone" href={`tel:${phone}`}>{settings.phone}</a>{isHttpUrl(settings.whatsapp_url) && <a href={settings.whatsapp_url!} target="_blank" rel="noopener noreferrer">WhatsApp ↗</a>}{isHttpUrl(settings.instagram_url) && <a itemProp="sameAs" href={settings.instagram_url!} target="_blank" rel="noopener noreferrer">Instagram ↗</a>}<span>Moravia, San José, Costa Rica</span></div></div><div className="container footer-bottom"><span>© {new Date().getFullYear()} AD Voleibol Corazón Moraviano.</span><span>Pasión, respeto y compromiso.</span></div></footer>;
+  return <footer className="site-footer" itemScope itemType="https://schema.org/SportsOrganization"><meta itemProp="name" content="AD Voleibol Corazón Moraviano"/><meta itemProp="sport" content="Volleyball"/><meta itemProp="areaServed" content="Moravia, Costa Rica"/><div className="container footer-grid"><div className="footer-brand"><Link to="/"><img itemProp="logo" src={LOGO_WHITE} alt="Logo de Corazón Moraviano" width="92" height="92"/></Link><strong>CORAZÓN<br/>MORAVIANO</strong><p>Voleibol es nuestra pasión.<br/>{CR}</p></div><div><h3>Explorá</h3>{NAV.slice(1, 8).map(([to,label]) => <Link key={to} to={to}>{label}</Link>)}</div><div><h3>El club</h3><Link to="/inscripciones">Inscripciones</Link><Link to="/contacto">Contacto</Link>{categories.items.slice(0, 3).map(cat => <Link key={cat.id} to={`/categorias/${cat.slug}`}>{cat.name}</Link>)}</div><div><h3>Hablemos</h3><a itemProp="telephone" href={`tel:${phone}`}>{settings.phone}</a>{isHttpUrl(settings.whatsapp_url) && <a href={settings.whatsapp_url!} target="_blank" rel="noopener noreferrer">WhatsApp ↗</a>}{isHttpUrl(settings.instagram_url) && <a itemProp="sameAs" href={settings.instagram_url!} target="_blank" rel="noopener noreferrer">Instagram ↗</a>}<span>Moravia, San José, Costa Rica</span></div></div><div className="container footer-bottom"><span>© {new Date().getFullYear()} AD Voleibol Corazón Moraviano.</span><span>Pasión, respeto y compromiso.</span></div></footer>;
 }
 
 export function PublicLayout() {
@@ -83,11 +86,11 @@ function IntroHero() {
 }
 
 function MatchCard({ match, featured = false }: { match: Match; featured?: boolean }) {
-  const { categories, venues } = useContent();
+  const { categories, venues, externalVenues } = useContent();
   const category = categories.items.find(x => x.id === match.category_id);
-  const venue = venues.items.find(x => x.id === match.venue_id);
+  const venue = match.external_venue_id ? externalVenues.items.find(x => x.id === match.external_venue_id) : venues.items.find(x => x.id === match.venue_id);
   const finished = match.status === 'finished';
-  return <article className={`match-card ${featured ? 'match-card--featured' : ''}`}><div className="match-card__top"><span>{category?.name || 'Voleibol'}</span><span>{match.competition || (finished ? 'Resultado' : 'Próximo partido')}</span></div><div className="match-card__body"><div className="match-card__team"><img src={LOGO_BLACK} alt=""/><strong>Corazón<br/>Moraviano</strong></div><div className="match-card__center">{finished && match.our_score !== null && match.opponent_score !== null ? <strong className="match-card__score">{match.our_score}<span>:</span>{match.opponent_score}</strong> : <><span className="match-card__vs">VS</span><strong>{formatDate(match.match_date, true)}</strong></>}</div><div className="match-card__team">{match.opponent_logo && isHttpUrl(match.opponent_logo) ? <img src={match.opponent_logo} alt="" loading="lazy"/> : <span className="opponent-mark" aria-hidden>{match.opponent_name.slice(0, 1)}</span>}<strong>{match.opponent_name}</strong></div></div><div className="match-card__bottom"><span><MapPin size={16}/>{venue?.name || (match.home_or_away === 'away' ? 'Visita' : 'Sede por confirmar')}</span><span>{finished ? 'Finalizado' : match.status === 'live' ? 'En vivo' : match.status === 'scheduled' ? 'Programado' : match.status === 'postponed' ? 'Pospuesto' : 'Cancelado'}</span></div>{isHttpUrl(match.stream_url) && <a href={match.stream_url!} target="_blank" rel="noopener noreferrer" className="match-card__link">Ver transmisión <ExternalLink size={15}/></a>}</article>;
+  return <article className={`match-card ${featured ? 'match-card--featured' : ''}`}><div className="match-card__top"><span>{category?.name || 'Voleibol'}</span><span>{match.competition || (finished ? 'Resultado' : 'Próximo partido')}</span></div><div className="match-card__body"><div className="match-card__team"><img src={LOGO_BLACK} alt=""/><strong>Corazón<br/>Moraviano</strong></div><div className="match-card__center">{finished && match.our_score !== null && match.opponent_score !== null ? <strong className="match-card__score">{match.our_score}<span>:</span>{match.opponent_score}</strong> : <><span className="match-card__vs">VS</span><strong>{formatDate(match.match_date, true)}</strong></>}</div><div className="match-card__team">{match.opponent_logo && isHttpUrl(match.opponent_logo) ? <img src={match.opponent_logo} alt="" loading="lazy"/> : <span className="opponent-mark" aria-hidden>{match.opponent_name.slice(0, 1)}</span>}<strong>{match.opponent_name}</strong></div></div><div className="match-card__bottom"><span><MapPin size={16}/>{venue?.name || 'Sede por confirmar'}</span><span>{activityStatus[match.status]}</span></div>{venue?.address && <p className="match-card__address">{venue.address}</p>}{isHttpUrl(venue?.google_maps_url) && <a href={venue!.google_maps_url!} target="_blank" rel="noopener noreferrer" className="match-card__link">Cómo llegar <ExternalLink size={15}/></a>}{isHttpUrl(match.stream_url) && <a href={match.stream_url!} target="_blank" rel="noopener noreferrer" className="match-card__link">Ver transmisión <ExternalLink size={15}/></a>}</article>;
 }
 
 function RegistrationBand({ compact = false }: { compact?: boolean }) {
@@ -123,6 +126,25 @@ function EventCard({ event }: { event: Event }) {
 
 function NewsCard({ article }: { article: Article }) {
   return <Link className="news-card" to={`/noticias/${article.slug}`}><div className="news-card__image">{article.cover_image && isHttpUrl(article.cover_image) ? <img src={article.cover_image} alt="" loading="lazy"/> : <img src={LOGO_WHITE} alt="" loading="lazy"/>}</div><div className="news-card__content"><p className="news-card__meta">{article.category || 'Noticias'} <span>·</span> {article.published_at ? formatDate(article.published_at) : ''}</p><h3>{article.title}</h3><p>{article.excerpt}</p><span className="text-link">Leer noticia <ArrowRight size={17}/></span></div></Link>;
+}
+
+function SocialCard({ post }: { post: SocialPost }) {
+  const covers = socialCoverSources(post);
+  const [failed, setFailed] = useState<string[]>([]);
+  const cover = covers.find(url => !failed.includes(url));
+  const href = getSocialPostUrl(post.platform, post.post_url);
+  if (!href) return null;
+  return <a href={href} target="_blank" rel="noopener noreferrer" className="social-card" aria-label={`${post.caption || 'Publicación del club'} · Abrir en ${post.platform}`}>
+    <div className="social-card__media">{cover ? <img src={cover} alt={post.caption || 'Publicación del club'} loading="lazy" decoding="async" onError={() => setFailed(urls => [...urls, cover])}/> : <div className="social-card__blank"><Instagram size={42}/><span>Ver en {post.platform}</span></div>}<span className="social-card__format">{socialFormatLabel(post.media_type)}</span></div>
+    <div className="social-card__copy"><div className="social-card__meta"><span>{post.platform}</span>{post.published_at && <time dateTime={post.published_at}>{formatDate(post.published_at)}</time>}</div><p>{post.caption || 'Una nueva historia del club.'}</p><span className="social-card__original">Ver publicación original <ExternalLink size={15}/></span></div>
+  </a>;
+}
+
+function SocialFeed() {
+  const { social, settings } = useContent();
+  return <section className="section social-section"><div className="container"><Heading eyebrow="EN COMUNIDAD" title="Seguinos de cerca." action={isHttpUrl(settings.instagram_url) && <a className="text-link" href={settings.instagram_url!} target="_blank" rel="noopener noreferrer">Instagram <ExternalLink size={17}/></a>}/>
+    {social.loading ? <div className="loading-block" role="status" aria-label="Cargando publicaciones"><span/><span/><span/></div> : social.items.length ? <><p className="social-feed__intro">Una selección de nuestras publicaciones. Descubrí cada historia en su red original.</p><div className="social-grid">{social.items.slice(0, 8).map(post => <SocialCard key={post.id} post={post}/>)}</div></> : <div className="social-empty"><Instagram size={32}/><p>{social.error ? 'Las publicaciones no están disponibles ahora. Podés seguir las novedades en nuestro perfil.' : 'La actividad más reciente está en nuestro Instagram oficial.'}</p>{isHttpUrl(settings.instagram_url) && <a href={settings.instagram_url!} target="_blank" rel="noopener noreferrer" className="text-link">Ir al perfil <ExternalLink size={17}/></a>}</div>}
+  </div></section>;
 }
 
 function alternateCategories(items: Category[]): Category[] {
@@ -277,7 +299,7 @@ function HomeCategories() {
   </section>;
 }
 export function Home() {
-  const { matches, events, news, social, sponsors, settings } = useContent();
+  const { matches, events, news, sponsors, settings } = useContent();
   const now = Date.now();
   const next = matches.items.filter(m => m.status === 'scheduled' && new Date(m.match_date).getTime() >= now).sort((a,b) => +new Date(a.match_date) - +new Date(b.match_date))[0];
   const results = matches.items.filter(m => m.status === 'finished').sort((a,b) => +new Date(b.match_date) - +new Date(a.match_date)).slice(0, 3);
@@ -289,7 +311,7 @@ export function Home() {
     <section className="section results-section"><div className="container"><Heading eyebrow="ÚLTIMOS MARCADORES" title="Resultados recientes." light action={<Link className="text-link text-link--light" to="/partidos">Ver todos <ArrowRight size={17}/></Link>}/><CollectionState loading={matches.loading} error={matches.error} emptyText="Los resultados aparecerán cuando finalice un partido.">{results.length ? <div className="result-grid">{results.map(m => <MatchCard key={m.id} match={m}/>)}</div> : null}</CollectionState></div></section>
     <section className="section about-section"><div className="container about-grid"><div className="about-emblem"><span>ADVCM · MORAVIA</span><img src={LOGO_COLOR} alt="Logo de AD Voleibol Corazón Moraviano" loading="lazy"/></div><div><p className="eyebrow"><span className="eyebrow-line"/> QUIÉNES SOMOS</p><h2>Una pasión que nos une.</h2><p>{settings.about_text || 'El voleibol es nuestra pasión. La vivimos con respeto, dedicación, responsabilidad y compromiso.'}</p><Button to="/nosotros" tone="primary">Conocé el club</Button></div></div></section>
     <section className="section news-section"><div className="container"><Heading eyebrow="ACTUALIDAD" title="Noticias del club." action={<Link className="text-link" to="/noticias">Todas las noticias <ArrowRight size={17}/></Link>}/><CollectionState loading={news.loading} error={news.error} emptyText="Muy pronto tendremos nuevas noticias.">{news.items.length ? <div className="news-grid">{news.items.slice(0, 3).map(n => <NewsCard key={n.id} article={n}/>)}</div> : null}</CollectionState></div></section>
-    <section className="section social-section"><div className="container"><Heading eyebrow="EN COMUNIDAD" title="Seguinos de cerca." action={isHttpUrl(settings.instagram_url) && <a className="text-link" href={settings.instagram_url!} target="_blank" rel="noopener noreferrer">Instagram <ExternalLink size={17}/></a>}/>{social.items.length ? <div className="social-grid">{social.items.slice(0, 4).map(p => <a key={p.id} href={p.post_url} target="_blank" rel="noopener noreferrer" className="social-card">{p.thumbnail_url && isHttpUrl(p.thumbnail_url) ? <img src={p.thumbnail_url} alt={p.caption || 'Publicación del club'} loading="lazy"/> : <div className="social-card__blank"><Instagram size={42}/></div>}<span><Instagram size={16}/>{p.caption?.slice(0, 80) || 'Ver publicación'} <ExternalLink size={15}/></span></a>)}</div> : <div className="social-empty"><Instagram size={32}/><p>La actividad más reciente está en nuestro Instagram oficial.</p>{isHttpUrl(settings.instagram_url) && <a href={settings.instagram_url!} target="_blank" rel="noopener noreferrer" className="text-link">Ir al perfil <ExternalLink size={17}/></a>}</div>}</div></section>
+    <SocialFeed/>
     {sponsors.items.length > 0 && <section className="section sponsor-section"><div className="container"><Heading eyebrow="ALIADOS" title="Nos acompañan."/><div className="sponsor-list">{sponsors.items.map(s => <div key={s.id}>{s.website_url && isHttpUrl(s.website_url) ? <a href={s.website_url} target="_blank" rel="noopener noreferrer">{s.logo && <img src={s.logo} alt="" loading="lazy"/>}{s.name}</a> : <span>{s.logo && <img src={s.logo} alt="" loading="lazy"/>}{s.name}</span>}</div>)}</div></div></section>}
     <section className="contact-strip"><div className="container contact-strip__inner"><div><span>¿TENÉS ALGUNA CONSULTA?</span><h2>Estamos para escucharte.</h2></div><Button to="/contacto" tone="light">Contactanos</Button></div></section>
   </>;
@@ -317,7 +339,53 @@ export function CategoryDetail() {
   const relevant = schedules.items.filter(s => s.category_id === category.id);
   const next = matches.items.filter(m => m.category_id === category.id && m.status === 'scheduled' && +new Date(m.match_date) >= Date.now()).sort((a,b) => +new Date(a.match_date)-+new Date(b.match_date))[0];
   const days = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
-  return <><Meta title={category.name} description={`Categoría ${category.name} de Corazón Moraviano. Consultá entrenamientos y cómo sumarte.`}/><PageHeader eyebrow="NUESTRAS CATEGORÍAS" title={category.name} tone={categoryGroup(category)} toneIndex={categoryTone(category, categories.items)} summary={category.short_description || 'Voleibol en Corazón Moraviano.'}/><section className="section"><div className="container detail-grid"><div className="detail-main">{category.cover_image && isHttpUrl(category.cover_image) && <img className="detail-cover" src={category.cover_image} alt={`Equipo ${category.name}`}/>}<h2>Sobre la categoría</h2><p>{category.description || 'Para conocer los requisitos y la disponibilidad de esta categoría, comunicate con el club.'}</p>{next && <><h2>Próximo partido</h2><MatchCard match={next}/></>}</div><aside className="detail-aside"><div className="info-panel"><h2>Ficha de categoría</h2>{category.division && <div><span>Rama</span><strong>{category.division}</strong></div>}{category.age_range && <div><span>Edades</span><strong>{category.age_range}</strong></div>}{category.coach && <div><span>Entrenador/a</span><strong>{category.coach}</strong></div>}<div><span>Entrenamientos</span>{relevant.length ? relevant.map(s => <strong key={s.id}>{days[s.weekday]} · {s.start_time.slice(0,5)}–{s.end_time.slice(0,5)}{venues.items.find(v => v.id === s.venue_id)?.name ? ` · ${venues.items.find(v => v.id === s.venue_id)?.name}` : ''}</strong>) : <strong>Horario por confirmar</strong>}</div><div className="info-panel__actions"><Button to="/inscripciones" tone="primary">{registrationForms.items.some(form => !form.category_id || form.category_id === category.id) ? 'Inscribirme' : 'Consultar ingreso'}</Button><Button to="/contacto" tone="plain">Hacer una consulta</Button></div></div></aside></div></section></>;
+  return <><Meta title={category.name} description={`Categoría ${category.name} de Corazón Moraviano. Consultá entrenamientos y cómo sumarte.`}/><PageHeader eyebrow="NUESTRAS CATEGORÍAS" title={category.name} tone={categoryGroup(category)} toneIndex={categoryTone(category, categories.items)} summary={category.short_description || 'Voleibol en Corazón Moraviano.'}/><section className="section"><div className="container detail-grid"><div className="detail-main">{category.cover_image && isHttpUrl(category.cover_image) && <img className="detail-cover" src={category.cover_image} alt={`Equipo ${category.name}`}/>}<h2>Sobre la categoría</h2><p>{category.description || 'Para conocer los requisitos y la disponibilidad de esta categoría, comunicate con el club.'}</p>{next && <><h2>Próximo partido</h2><MatchCard match={next}/></>}</div><aside className="detail-aside"><div className="info-panel"><h2>Ficha de categoría</h2>{category.division && <div><span>Rama</span><strong>{category.division}</strong></div>}{category.age_range && <div><span>Edades</span><strong>{category.age_range}</strong></div>}{category.coach && <div><span>Entrenador/a</span><strong>{category.coach}</strong></div>}<div><span>Entrenamientos</span>{relevant.length ? relevant.map(s => <strong key={s.id}>{days[s.weekday]} · {displayTime(s.start_time)}–{displayTime(s.end_time)}{venues.items.find(v => v.id === s.venue_id)?.name ? ` · ${venues.items.find(v => v.id === s.venue_id)?.name}` : ''}</strong>) : <strong>Horario por confirmar</strong>}</div><div className="info-panel__actions"><Button to="/inscripciones" tone="primary">{registrationForms.items.some(form => !form.category_id || form.category_id === category.id) ? 'Inscribirme' : 'Consultar ingreso'}</Button><Button to={`/fechas?categoria=${category.id}`} tone="plain">Ver fechas</Button><Button to="/contacto" tone="plain">Hacer una consulta</Button></div></div></aside></div></section></>;
+}
+
+function PublicActivityCard({ activity }: { activity: PublicActivity }) {
+  const { categories } = useContent();
+  const category = categories.items.find(item => item.id === activity.category_id);
+  return <article className={`agenda-card agenda-card--${activity.activity_type}`}>
+    <div className="agenda-card__heading"><span>{activityType[activity.activity_type]}</span><span className={`agenda-status agenda-status--${activity.status}`}>{activityStatus[activity.status] || 'Por confirmar'}</span></div>
+    <h3>{activity.title}</h3>{category && <p className="agenda-card__category">{category.name}</p>}
+    <p className="agenda-card__time"><Clock3 size={17} aria-hidden/>{displayTime(activity.start_time)}{activity.end_time ? ` – ${displayTime(activity.end_time)}` : ''}</p>
+    <div className="agenda-card__venue"><MapPin size={17} aria-hidden/><div><strong>{activity.venue_name || 'Sede por confirmar'}</strong>{activity.court && <span>{activity.court}</span>}{activity.venue_address && <span>{activity.venue_address}</span>}</div></div>
+    <div className="agenda-card__links">{isHttpUrl(activity.google_maps_url) && <a className="text-link" href={activity.google_maps_url!} target="_blank" rel="noopener noreferrer">Cómo llegar <ExternalLink size={15}/></a>}{activity.activity_type === 'match' && <Link className="text-link" to="/partidos">Ver partidos <ArrowRight size={15}/></Link>}</div>
+  </article>;
+}
+
+export function Fechas() {
+  const { categories, schedules, venues } = useContent();
+  const location = useLocation();
+  const today = costaRicaDay();
+  const [category, setCategory] = useState(() => new URLSearchParams(location.search).get('categoria') || '');
+  const [type, setType] = useState('');
+  const [venue, setVenue] = useState('');
+  const [from, setFrom] = useState(today);
+  const [to, setTo] = useState(addDays(today, 30));
+  const validRange = to >= from && to <= addDays(from, 93);
+  const calendar = usePublicCalendar(validRange ? from : today, validRange ? to : today);
+  const activities = useMemo(() => validRange ? publicAgenda(calendar.items, schedules.items, venues.items, from, to) : [], [calendar.items, schedules.items, venues.items, from, to, validRange]);
+  const venueOptions = [...new Set(activities.map(activity => activity.venue_name).filter((name): name is string => !!name))].sort((a,b) => a.localeCompare(b, 'es'));
+  const filtered = activities.filter(activity => (!category || activity.category_id === category) && (!type || activity.activity_type === type) && (!venue || activity.venue_name === venue));
+  const days = [...new Set(filtered.map(activity => activity.activity_date))];
+  return <><Meta title="Fechas" description="Fechas de entrenamientos, partidos y actividades públicas de Corazón Moraviano. Horarios de Costa Rica y cómo llegar."/><PageHeader eyebrow="AGENDA MORAVIANA" title="Fechas." summary="Entrenamientos, partidos y actividades para acompañar al club."/>
+    <section className="section"><div className="container">
+      <div className="agenda-toolbar"><div><h2>Nos vemos en la cancha.</h2><p>Todas las horas corresponden a Costa Rica.</p></div><div className="filter-tabs" role="group" aria-label="Período de la agenda"><button type="button" onClick={() => { setFrom(today); setTo(addDays(today, 7)); }}>Próximos 7 días</button><button type="button" onClick={() => { setFrom(today); setTo(addDays(today, 30)); }}>Próximos 30 días</button></div></div>
+      <div className="agenda-filters">
+        <label>Categoría<select value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas</option>{categories.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Actividad<select value={type} onChange={e => setType(e.target.value)}><option value="">Todas</option>{Object.entries(activityType).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label>Sede<select value={venue} onChange={e => setVenue(e.target.value)}><option value="">Todas</option>{venueOptions.map(name => <option key={name} value={name}>{name}</option>)}</select></label>
+        <label>Desde<input type="date" value={from} onChange={e => setFrom(e.target.value || today)}/></label><label>Hasta<input type="date" value={to} onChange={e => setTo(e.target.value || addDays(from, 30))}/></label>
+      </div>
+      {!validRange ? <p className="agenda-notice" role="alert">Elegí una fecha final posterior o igual a la inicial, dentro de los próximos 3 meses.</p> : calendar.loading || schedules.loading ? <div className="loading-block" role="status" aria-label="Cargando fechas"><span/><span/><span/></div> : <>
+        {(calendar.error || schedules.error) && <div className="agenda-notice" role="alert"><p>No pudimos cargar toda la agenda. Los horarios que ves pueden estar incompletos.</p><button type="button" className="text-link" onClick={calendar.retry}>Volver a cargar fechas <ArrowRight size={15}/></button></div>}
+        {calendar.hasMore && <p className="agenda-notice">Mostramos las primeras 150 actividades. Elegí un período más corto para ver todas las fechas.</p>}
+        <p className="agenda-count" role="status">{filtered.length} {filtered.length === 1 ? 'actividad' : 'actividades'} · {displayDay(from)} – {displayDay(to)}</p>
+        {days.length ? <div className="agenda-days">{days.map(day => <section className="agenda-day" key={day}><h2><CalendarDays size={21} aria-hidden/><time dateTime={day}>{displayDay(day, true)}</time></h2><div className="agenda-day__cards">{filtered.filter(activity => activity.activity_date === day).map(activity => <PublicActivityCard key={`${activity.source}-${activity.id}`} activity={activity}/>)}</div></section>)}</div> : <Empty>No hay actividades públicas para estos filtros. Probá con otras fechas o categorías.</Empty>}
+      </>}
+    </div></section>
+  </>;
 }
 
 export function Matches() {

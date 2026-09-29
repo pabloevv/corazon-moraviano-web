@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import { PublicLayout, Home, About, Staff, Categories, CategoryDetail, Matches, Events, EventDetail, News, ArticleDetail, Registration, Contact, NotFound } from './pages/Public';
+import { PublicLayout, Home, About, Staff, Categories, CategoryDetail, Fechas, Matches, Events, EventDetail, News, ArticleDetail, Registration, Contact, NotFound } from './pages/Public';
 
 const Admin = lazy(() => import('./pages/Admin'));
 
@@ -14,6 +14,7 @@ export default function App() {
       <Route path="categorias" element={<Categories />} />
       <Route path="categorias/:slug" element={<CategoryDetail />} />
       <Route path="partidos" element={<Matches />} />
+      <Route path="fechas" element={<Fechas />} />
       <Route path="eventos" element={<Events />} />
       <Route path="eventos/:slug" element={<EventDetail />} />
       <Route path="noticias" element={<News />} />

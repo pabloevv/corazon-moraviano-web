@@ -1,4 +1,5 @@
 import type { Field, Row, Section } from './config'
+import { getSocialPostUrl } from '../lib/social'
 
 export type FormValues = Record<string, string | boolean>
 export type FormErrors = Record<string, string>
@@ -29,6 +30,7 @@ export function initialValues(section: Section, row?: Row): FormValues {
     if (field.type === 'boolean') return [field.key, Boolean(value)]
     if (field.type === 'datetime') return [field.key, toCostaRicaInput(value || (field.key === 'published_at' ? new Date().toISOString() : ''))]
     if (field.type === 'time') return [field.key, String(value).slice(0, 5)]
+    if (field.type === 'sets') return [field.key, Array.isArray(value) ? JSON.stringify(value) : '[]']
     return [field.key, String(value)]
   }))
 }
@@ -60,10 +62,31 @@ export function validateValues(section: Section, values: FormValues): FormErrors
   if (section.key === 'training_schedules' && values.start_time && values.end_time && String(values.end_time) <= String(values.start_time)) errors.end_time = 'La finalización debe ser posterior al inicio.'
   if (section.key === 'events' && values.start_date && values.end_date && !errors.start_date && !errors.end_date && String(values.end_date) <= String(values.start_date)) errors.end_date = 'La finalización debe ser posterior al inicio.'
   if (section.key === 'matches') {
+    if (values.end_time && String(values.end_time) <= String(values.match_date).slice(11)) errors.end_time = 'La finalización debe ser posterior al inicio.';
     const our = String(values.our_score ?? '').trim(), opponent = String(values.opponent_score ?? '').trim()
     if (Boolean(our) !== Boolean(opponent)) errors[our ? 'opponent_score' : 'our_score'] = 'Ingresá los sets de ambos equipos.'
     if (values.status === 'finished' && (!our || !opponent)) { if (!our) errors.our_score = 'Un partido finalizado necesita marcador.'; if (!opponent) errors.opponent_score = 'Un partido finalizado necesita marcador.' }
+    const bestOf = Number(values.best_of || 5), target = Math.ceil(bestOf / 2);
+    if (our && opponent) {
+      const a = Number(our), b = Number(opponent);
+      if (a > target || b > target) errors.our_score = `El máximo es ${target} sets ganados.`;
+      if (values.status === 'finished' && !(Math.max(a,b) === target && Math.min(a,b) < target)) errors.our_score = `Un partido finalizado debe tener un ganador con ${target} sets.`;
+      if (values.status === 'live' && (a >= target || b >= target)) errors.status = 'El marcador ya tiene un ganador. Cambiá el estado a Finalizado.';
+      if (['scheduled','postponed','cancelled'].includes(String(values.status))) errors.our_score = 'Este estado no admite resultados. Borrá ambos marcadores.';
+    }
+    try {
+      const sets = JSON.parse(String(values.set_scores || '[]')) as { ours:number; theirs:number }[];
+      if (!Array.isArray(sets) || sets.length > bestOf) throw new Error();
+      let a = 0, b = 0;
+      for (let i = 0; i < sets.length; i++) {
+        const set = sets[i], min = i === bestOf - 1 ? 15 : 25;
+        if (a === target || b === target || !Number.isSafeInteger(set.ours) || !Number.isSafeInteger(set.theirs) || Math.min(set.ours,set.theirs) < 0 || Math.max(set.ours,set.theirs) > 99 || !((Math.max(set.ours,set.theirs) === min && Math.abs(set.ours-set.theirs) >= 2) || (Math.max(set.ours,set.theirs) > min && Math.abs(set.ours-set.theirs) === 2))) throw new Error();
+        if (set.ours > set.theirs) a++; else b++;
+      }
+      if (sets.length && (!our || !opponent || Number(our) !== a || Number(opponent) !== b)) errors.set_scores = 'Los sets detallados no coinciden con el marcador.';
+    } catch { errors.set_scores = 'Revisá los puntos: sets a 25 (decisivo a 15), diferencia mínima de 2 y sin sets después del ganador.'; }
   }
+  if (section.key === 'social_posts' && values.post_url && !getSocialPostUrl(String(values.platform), String(values.post_url))) errors.post_url = 'Ingresá una publicación HTTPS válida de la plataforma elegida (Instagram: /p/, /reel/ o /tv/).';
   if (section.key === 'site_settings' && values.hero_image && !String(values.hero_image_alt ?? '').trim()) errors.hero_image_alt = 'Describí brevemente la imagen principal.'
   if (section.key === 'registration_forms') {
     const url = String(values.form_url || '').trim()
@@ -75,14 +98,25 @@ export function validateValues(section: Section, values: FormValues): FormErrors
 }
 
 export function serializeValues(section: Section, values: FormValues): Record<string, unknown> {
-  return Object.fromEntries(section.fields.map(field => {
+  const payload = Object.fromEntries(section.fields.map(field => {
     const value = values[field.key]
     if (field.type === 'boolean') return [field.key, Boolean(value)]
     const trimmed = String(value ?? '').trim()
     if (field.type === 'datetime') return [field.key, fromCostaRicaInput(trimmed)]
+    if (field.type === 'sets') return [field.key, JSON.parse(trimmed || '[]')]
+    if (field.key === 'best_of') return [field.key, Number(trimmed || 5)]
     if (field.type === 'number' || field.key === 'weekday') return [field.key, trimmed === '' ? (field.default ?? null) : Number(trimmed)]
     return [field.key, trimmed || null]
   }))
+  if (section.key === 'matches') {
+    if (values.home_or_away === 'home') payload.external_venue_id = null;
+    else payload.venue_id = null;
+  }
+  if (section.key === 'social_posts') {
+    payload.post_url = getSocialPostUrl(String(values.platform), String(values.post_url));
+    if (values.platform === 'Instagram' && payload.post_url) payload.external_id = new URL(String(payload.post_url)).pathname.split('/')[2];
+  }
+  return payload;
 }
 
 export function describeError(error: unknown): string {
@@ -90,6 +124,7 @@ export function describeError(error: unknown): string {
   if (value?.code === '23505') return 'Ya existe un registro con esa dirección corta o identificador. Cambialo e intentá de nuevo.'
   if (value?.code === '23503') return 'Este registro está relacionado con otros contenidos. Revisá sus vínculos antes de eliminarlo.'
   if (value?.code === '42501' || value?.message?.includes('row-level security')) return 'Tu cuenta no tiene permiso para esta operación. Verificá tu acceso con el responsable del sitio.'
+  if (['PGRST202','PGRST204','42P01','42703'].includes(value?.code || '')) return 'Falta aplicar la migración de Fechas en Supabase. Revisá la guía de configuración.'
   if (value?.message === 'Invalid login credentials') return 'Correo o contraseña incorrectos.'
   if (value?.message?.includes('Email not confirmed')) return 'Confirmá tu correo antes de ingresar.'
   if (value?.message?.includes('fetch') || value?.message?.includes('network')) return 'No se pudo conectar. Revisá tu conexión e intentá de nuevo.'

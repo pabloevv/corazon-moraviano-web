@@ -1,8 +1,8 @@
 -- Read-only checks after applying migrations in the Supabase SQL Editor.
--- Expected: 13 tables with RLS enabled and policies present after all migrations.
+-- Expected: 18 tables with RLS enabled and policies present after all migrations.
 with expected(name) as (
   values ('admin_users'), ('admin_requests'), ('venues'), ('categories'), ('training_schedules'),
-         ('matches'), ('events'), ('news'), ('social_posts'), ('sponsors'), ('staff_members'), ('registration_forms'), ('site_settings')
+         ('matches'), ('events'), ('news'), ('social_posts'), ('sponsors'), ('staff_members'), ('registration_forms'), ('site_settings'), ('external_venues'), ('sports_activities'), ('activity_private_details'), ('schedule_imports'), ('category_aliases')
 )
 select e.name as table_name,
        c.oid is not null as exists,
@@ -21,7 +21,7 @@ select 'site_settings', count(*) from public.site_settings;
 
 -- Expected: public bucket, 5 MB limit, four image MIME types.
 select id, public, file_size_limit, allowed_mime_types
-from storage.buckets where id = 'club-media';
+from storage.buckets where id in ('club-media','schedule-sources');
 
 -- Expected: SELECT, INSERT, UPDATE, DELETE restricted to authenticated admins.
 select policyname, cmd, roles, qual, with_check
@@ -30,7 +30,7 @@ where schemaname = 'storage' and tablename = 'objects'
   and policyname like 'club_media_admin_%'
 order by cmd;
 
--- Expected: no expired matches remain and one daily cleanup job is registered.
+-- Historical matches are preserved. Expected: no active prune-old-matches job.
 select count(*) as expired_matches from public.matches where match_date < now() - interval '120 days';
 select jobname, schedule, command, active from cron.job where jobname = 'prune-old-matches';
 
@@ -42,3 +42,7 @@ select count(*) as publicly_visible_categories from public.categories;
 select name from public.site_settings;
 select count(*) as publicly_visible_registration_forms from public.registration_forms;
 rollback;
+
+-- Storage is separate from the 500 MB database budget.
+select pg_size_pretty(pg_database_size(current_database())) as database_size;
+select count(*) as imports, pg_size_pretty(coalesce(sum(pg_column_size(extraction)),0)::bigint) as extraction_bytes from public.schedule_imports;

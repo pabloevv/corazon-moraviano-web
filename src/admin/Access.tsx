@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, LoaderCircle, RefreshCw, ShieldCheck, ShieldX } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { describeError } from './form';
+import { ConfirmDialog } from './components';
 
 type Request = { user_id: string; email: string; requested_at: string; approved_at: string | null };
 
@@ -36,6 +37,6 @@ export default function Access({ currentUserId }: { currentUserId: string }) {
     <div className="admin-list"><div className="admin-list__top"><h2>Solicitudes <span>{requests.filter(request => !request.approved_at).length} pendientes</span></h2></div>
       {loading ? <div className="admin-empty" role="status"><LoaderCircle className="spin"/> Cargando cuentas…</div> : requests.length ? <div className="admin-rows">{requests.map(request => <div className="admin-row" key={request.user_id}><div className="admin-row__main"><strong>{request.email}</strong><span>{request.approved_at ? 'Administrador' : 'Pendiente de aprobación'} · Solicitud {new Date(request.requested_at).toLocaleDateString('es-CR')}</span></div><div className="admin-row__actions">{request.user_id !== currentUserId && <button type="button" className={request.approved_at ? 'danger' : ''} onClick={() => request.approved_at ? setConfirmRevoke(request) : void changeAccess(request)} disabled={busy !== null}>{request.approved_at ? <><ShieldX size={15}/> Quitar acceso</> : <><ShieldCheck size={15}/> Aprobar</>}</button>}{request.user_id === currentUserId && <span><Check size={15}/> Tu cuenta</span>}</div></div>)}</div> : <div className="admin-empty"><p>No hay solicitudes todavía. La persona debe crear cuenta en /admin y confirmar su correo.</p></div>}
     </div>
-    {confirmRevoke && <div className="admin-dialog-backdrop" role="presentation"><div className="admin-dialog" role="alertdialog" aria-modal="true" aria-labelledby="revoke-title" aria-describedby="revoke-desc"><p className="admin-kicker">CONFIRMAR CAMBIO DE ACCESO</p><h2 id="revoke-title">¿Quitar acceso?</h2><p id="revoke-desc">{confirmRevoke.email} dejará de poder administrar el sitio. Podés aprobar la cuenta nuevamente después.</p><div><button type="button" className="admin-btn admin-btn--ghost" onClick={() => setConfirmRevoke(null)} disabled={busy !== null}>Cancelar</button><button type="button" className="admin-btn admin-btn--danger" onClick={() => void changeAccess(confirmRevoke)} disabled={busy !== null}>{busy ? 'Procesando…' : 'Quitar acceso'}</button></div></div></div>}
+    {confirmRevoke && <ConfirmDialog title="¿Quitar acceso?" message={confirmRevoke.email + ' dejará de poder administrar el sitio. Podés aprobar la cuenta nuevamente después.'} onConfirm={() => void changeAccess(confirmRevoke)} onCancel={() => setConfirmRevoke(null)} busy={busy !== null}/>}
   </>;
 }
