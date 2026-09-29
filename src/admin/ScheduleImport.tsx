@@ -298,26 +298,32 @@ export default function ScheduleImport({ userId, relations, externalVenues, resu
       if (invalid !== -1) { setRows(normalizedRows); setError(`Fila ${invalid + 1}: ${validation(normalizedRows[invalid]).errors.join(' ')}`); setEditing(invalid); return }
       const venueRows = await resolveDetectedVenues(normalizedRows)
       const preparedRows = venueRows.map(row => row.selected && !row.category_id ? { ...row, type:'OTHER' as const, opponent_name:null, title:row.title.trim() || row.competition?.trim() || 'Actividad deportiva', target_id:row.target_id || crypto.randomUUID(), notes:[row.notes?.trim(), `Categoría pendiente de asignar (${row.category || 'no detectada'}); guardado como actividad sin publicar.`].filter((note,index,all)=>Boolean(note)&&all.indexOf(note)===index).join('\n').slice(0,3000) } : row)
-      setRows(preparedRows)
-      const unclassified = preparedRows.filter(row => row.selected && !row.category_id)
-      if (unclassified.length) {
-        const draftEntries = preparedRows.map(row => ({ ...row, action: row.selected && !row.category_id ? 'skip' : row.selected ? 'insert' : 'skip' }))
-        const { error: draftError } = await supabase.rpc('save_schedule_import_draft', { p_import_id:jobId, p_entries:draftEntries })
-        if (draftError) throw draftError
-        for (const row of unclassified) {
-          const { error: saveError } = await supabase.rpc('save_sports_activity', { p_activity:{ type:'other', title:row.title, category_id:null, date:row.date, start_time:row.start_time, end_time:row.end_time, venue_id:row.venue_id, external_venue_id:row.external_venue_id, court:row.court, competition:row.competition, status:'scheduled', is_published:false }, p_private:{ call_time:row.call_time, coaches:row.coaches, notes:row.notes, uniform:row.uniform }, p_id:row.target_id })
+      const { data: preview, error: previewError } = await supabase.rpc('preview_schedule_import', { p_entries: payload(preparedRows.map(row => ({ ...row, decision:'insert' }))) })
+      if (previewError) throw previewError
+      const candidates = preview as DuplicatePreview[]
+      const entries = preparedRows.map((row, index) => ({ ...row, decision: !row.selected ? 'skip' as const : candidates.find(item => item.index === index)?.candidates.length ? 'keep' as const : 'insert' as const, target_id:row.selected && !candidates.find(item => item.index === index)?.candidates.length ? row.target_id || crypto.randomUUID() : null }))
+      const toSave = entries.filter((row, index) => row.selected && !candidates.find(item => item.index === index)?.candidates.length)
+      const draftEntries = entries.map(row => ({ ...row, action:'skip' }))
+      const { error: draftError } = await supabase.rpc('save_schedule_import_draft', { p_import_id:jobId, p_entries:draftEntries })
+      if (draftError) throw draftError
+      setRows(entries)
+      for (const row of toSave) {
+        const publishable = Boolean(row.category_id && row.start_time && (row.venue_id || row.external_venue_id))
+        const privateDetails = { call_time:row.call_time, coaches:row.coaches, notes:row.notes, uniform:row.uniform }
+        if (row.type === 'MATCH') {
+          const { error: saveError } = await supabase.rpc('save_match_with_venue', { p_match:{ category_id:row.category_id, venue_id:row.venue_id, external_venue_id:row.external_venue_id, opponent_name:row.opponent_name, competition:row.competition, match_date:`${row.date}T${row.start_time}:00-06:00`, court:row.court, end_time:row.end_time, home_or_away:row.home_or_away, status:'scheduled', is_published:publishable, best_of:5, set_scores:[] }, p_id:row.target_id, p_external_venue:null, p_private:privateDetails })
+          if (saveError) throw saveError
+        } else {
+          const { error: saveError } = await supabase.rpc('save_sports_activity', { p_activity:{ type:row.type === 'TRAINING' ? 'training' : 'other', title:row.title, category_id:row.category_id, date:row.date, start_time:row.start_time, end_time:row.end_time, venue_id:row.venue_id, external_venue_id:row.external_venue_id, court:row.court, competition:row.competition, status:'scheduled', is_published:publishable }, p_private:privateDetails, p_id:row.target_id })
           if (saveError) throw saveError
         }
       }
-      const { data: preview, error: previewError } = await supabase.rpc('preview_schedule_import', { p_entries: payload(preparedRows.map(row => ({ ...row, decision:row.selected && !row.category_id ? 'skip' : 'insert' }))) })
-      if (previewError) throw previewError
-      const candidates = preview as DuplicatePreview[]
-      const entries = preparedRows.map((row, index) => ({ ...row, decision: !row.selected || !row.category_id ? 'skip' as const : candidates.find(item => item.index === index)?.candidates.length ? 'keep' as const : 'insert' as const, target_id:row.selected && !row.category_id ? row.target_id : null }))
-      const { data, error: failure } = await supabase.rpc('commit_schedule_import', { p_import_id: jobId, p_entries: payload(entries) })
+      const { error: failure } = await supabase.rpc('commit_schedule_import', { p_import_id: jobId, p_entries:payload(entries.map(row => ({ ...row, decision:'skip' }))) })
       if (failure) throw failure
       clearFormDraft(formDraftKey('schedule-import', 'schedule_imports', jobId))
       setRows(entries)
-      setResult({ ...(data as ImportResult), inserted:(data as ImportResult).inserted + unclassified.length }); setStep('done'); onImported()
+      const skipped = rows.length - toSave.length
+      setResult({ inserted:toSave.length, updated:0, skipped }); setStep('done'); onImported()
     } catch (failure) { setError(describeError(failure)) } finally { setBusy(false) }
   }
   const discardReview = async () => {
