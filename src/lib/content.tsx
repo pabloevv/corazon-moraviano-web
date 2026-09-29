@@ -10,7 +10,7 @@ export type Match = { id: string; category_id: string | null; venue_id: string |
 export type Event = { id: string; title: string; slug: string; short_description: string | null; description: string | null; cover_image: string | null; start_date: string; end_date: string | null; venue_id: string | null; registration_url: string | null; external_url: string | null; is_featured: boolean; is_published: boolean };
 export type Article = { id: string; title: string; slug: string; excerpt: string | null; content: string; cover_image: string | null; category: string | null; published_at: string | null; is_featured: boolean; is_published: boolean };
 export type SocialPost = { id: string; platform: string; post_url: string; media_url: string | null; thumbnail_url: string | null; caption: string | null; media_type: string; published_at: string | null; display_order: number; is_visible: boolean };
-export type PublicActivity = { id: string; source: 'training'|'match'|'activity'|'event'; activity_type: 'training'|'match'|'other'; title: string; category_id: string | null; activity_date: string; start_time: string | null; end_time: string | null; status: string; venue_name: string | null; venue_address: string | null; google_maps_url: string | null; court: string | null; opponent_name: string | null };
+export type PublicActivity = { id: string; source: 'training'|'match'|'activity'|'event'; activity_type: 'training'|'match'|'other'; title: string; category_id: string | null; activity_date: string; start_time: string | null; end_time: string | null; status: string; venue_name: string | null; venue_address: string | null; google_maps_url: string | null; court: string | null; opponent_name: string | null; uniform: string | null };
 export type Sponsor = { id: string; name: string; logo: string | null; website_url: string | null; category: string | null; display_order: number; is_active: boolean };
 export type StaffMember = { id: string; name: string; role: string; experience: string | null; qualifications: string | null; bio: string | null; photo_url: string | null; display_order: number; is_active: boolean };
 export type RegistrationForm = { id: string; title: string; form_url: string; category_id: string | null; description: string | null; opens_at: string | null; closes_at: string | null; display_order: number; is_active: boolean };
@@ -124,7 +124,7 @@ export function usePublicCalendar(from: string, to: string) {
     if (!supabase) return;
     let active = true;
     setState({ items: [], loading: true, error: false, hasMore: false });
-    void supabase.from('sports_calendar').select('id,source,activity_type,title,category_id,activity_date,start_time,end_time,status,venue_name,venue_address,google_maps_url,court,opponent_name')
+    void supabase.from('sports_calendar').select('id,source,activity_type,title,category_id,activity_date,start_time,end_time,status,venue_name,venue_address,google_maps_url,court,opponent_name,uniform')
       .gte('activity_date', from).lte('activity_date', to).order('activity_date').order('start_time', { nullsFirst: false }).limit(151)
       .then(({ data, error }) => { if (active) setState({ items: (data ?? []).slice(0, 150) as PublicActivity[], loading: false, error: !!error, hasMore: (data?.length ?? 0) > 150 }); });
     return () => { active = false; };

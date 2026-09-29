@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useParams } from 'react-router-dom';
-import { ArrowDownRight, ArrowLeft, ArrowRight, CalendarDays, ChevronDown, Clock3, ExternalLink, Instagram, MapPin, Menu, Phone, Trophy, X } from 'lucide-react';
+import { ArrowDownRight, ArrowLeft, ArrowRight, CalendarDays, ChevronDown, Clock3, ExternalLink, Instagram, MapPin, Menu, Phone, Shirt, Trophy, X } from 'lucide-react';
 import { formatDate, isHttpUrl, useContent, type Category, type Event, type Match, type Article, type PublicActivity, type SocialPost, usePublicCalendar } from '../lib/content';
 import { addDays, costaRicaDay, displayDay, displayTime } from '../lib/calendar';
 import { activityStatus, activityType, publicAgenda } from '../lib/publicSchedule';
@@ -350,6 +350,7 @@ function PublicActivityCard({ activity }: { activity: PublicActivity }) {
     <h3>{activity.title}</h3>{category && <p className="agenda-card__category">{category.name}</p>}
     <p className="agenda-card__time"><Clock3 size={17} aria-hidden/>{displayTime(activity.start_time)}{activity.end_time ? ` – ${displayTime(activity.end_time)}` : ''}</p>
     <div className="agenda-card__venue"><MapPin size={17} aria-hidden/><div><strong>{activity.venue_name || 'Sede por confirmar'}</strong>{activity.court && <span>{activity.court}</span>}{activity.venue_address && <span>{activity.venue_address}</span>}</div></div>
+    {activity.uniform && <p className="agenda-card__uniform"><Shirt size={17} aria-hidden/><span><strong>Uniforme:</strong> {activity.uniform}</span></p>}
     <div className="agenda-card__links">{isHttpUrl(activity.google_maps_url) && <a className="text-link" href={activity.google_maps_url!} target="_blank" rel="noopener noreferrer">Cómo llegar <ExternalLink size={15}/></a>}{activity.activity_type === 'match' && <Link className="text-link" to="/partidos">Ver partidos <ArrowRight size={15}/></Link>}</div>
   </article>;
 }

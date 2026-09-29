@@ -14,7 +14,7 @@ export function publicAgenda(activities: PublicActivity[], schedules: Schedule[]
         title: 'Entrenamiento semanal', category_id: schedule.category_id, activity_date: day,
         start_time: schedule.start_time, end_time: schedule.end_time, status: 'scheduled',
         venue_name: venue?.name ?? null, venue_address: venue?.address ?? null, google_maps_url: venue?.google_maps_url ?? null,
-        court: null, opponent_name: null,
+        court: null, opponent_name: null, uniform: null,
       }));
   });
   return [...activities, ...recurring].sort((a, b) => a.activity_date.localeCompare(b.activity_date)

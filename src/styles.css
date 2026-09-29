@@ -282,3 +282,4 @@ p{line-height:1.7}
 @media(max-width:1000px){.staff-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.staff-card{grid-template-columns:1fr}.staff-card__portrait{height:260px;min-height:0}.staff-card__portrait img{object-position:center 30%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+.agenda-card__uniform{display:flex;align-items:flex-start;gap:9px;margin:0 0 18px;font-size:.72rem;line-height:1.6;color:var(--navy)}.agenda-card__uniform>svg{flex:none;margin-top:2px}
