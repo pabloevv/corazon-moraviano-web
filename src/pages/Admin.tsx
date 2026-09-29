@@ -27,6 +27,10 @@ export default function Admin() {
   const { refresh: refreshPublic } = useContent();
   const [status, setStatus] = useState<Status>(supabase ? 'loading' : 'config-missing');
   const [session, setSession] = useState<Session | null>(null);
+  const statusRef = useRef(status);
+  const sessionRef = useRef(session);
+  statusRef.current = status;
+  sessionRef.current = session;
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [registerMode, setRegisterMode] = useState(false); const [authMessage, setAuthMessage] = useState('');
   const [authError, setAuthError] = useState(''); const [authLoading, setAuthLoading] = useState(false);
@@ -47,7 +51,10 @@ export default function Admin() {
       if (!active) return;
       setSession(current);
       if (!current) { setStatus('signed-out'); return; }
-      setStatus('loading');
+      // Supabase refreshes auth tokens when a background tab regains focus.
+      // Keep the admin tree mounted for same-user refreshes so open dialogs survive.
+      const keepReady = statusRef.current === 'ready' && sessionRef.current?.user.id === current.user.id;
+      if (!keepReady) setStatus('loading');
       const { data, error } = await client.from('admin_users').select('user_id').eq('user_id', current.user.id).maybeSingle();
       if (error) { if (active) { setAuthError(describeError(error)); setStatus('error'); } return; }
       if (!data && current.user.email) {
@@ -93,8 +100,8 @@ export default function Admin() {
       setRelations({ categories: (cats.data || []) as Row[], venues: (venues.data || []) as Row[], external_venues:(external.data || []) as Row[] });
     } catch (error) { setLoadError(describeError(error)); } finally { setLoading(false); }
   }, [section, sectionSlug, status, isSchedule, page]);
-  useEffect(() => { void load(); setEditing(null); setDeleting(null); setSearch(''); setSidebar(false); }, [load]);
-  useEffect(() => { setPage(0); }, [sectionSlug]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setPage(0); setEditing(null); setDeleting(null); setSearch(''); setSidebar(false); }, [sectionSlug]);
 
   const signIn = async (event: FormEvent) => {
     event.preventDefault(); if (!supabase) return;
