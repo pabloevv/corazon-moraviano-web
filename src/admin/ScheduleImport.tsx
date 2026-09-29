@@ -15,7 +15,7 @@ type ImportResult = { inserted: number; updated: number; skipped: number }
 const typeLabels = { TRAINING: 'Entrenamiento', MATCH: 'Partido', OTHER: 'Otra actividad / competición', NEEDS_REVIEW: 'Requiere clasificación' }
 const str = (value: unknown) => value == null ? '' : String(value)
 
-export default function ScheduleImport({ relations, externalVenues, onClose, onImported }: { relations: Record<string, Row[]>; externalVenues: Row[]; onClose: () => void; onImported: () => void }) {
+export default function ScheduleImport({ relations, externalVenues, resumeJobId, onJobChange, onClose, onImported }: { relations: Record<string, Row[]>; externalVenues: Row[]; resumeJobId?: string; onJobChange?: (id: string) => void; onClose: () => void; onImported: () => void }) {
   const [step, setStep] = useState<'upload' | 'review' | 'duplicates' | 'done'>('upload')
   const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState(''), [storagePath, setStoragePath] = useState('')
   const [jobId, setJobId] = useState(''), [extraction, setExtraction] = useState<ExtractedSchedule | null>(null)
@@ -34,6 +34,7 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
   const latestImportDraft = useRef({ rows, jobId, step })
   latestImportDraft.current = { rows, jobId, step }
   const analysisController = useRef<AbortController | null>(null)
+  const attemptedResume = useRef(false)
   const pendingExtraction = useRef<ExtractedSchedule | null>(null)
   const [correctPerspective,setCorrectPerspective] = useState(false)
   const [corners,setCorners] = useState<Corners>([[0,0],[100,0],[100,100],[0,100]])
@@ -71,12 +72,12 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
       await validateImage(chosen)
       if (localPreview.current) URL.revokeObjectURL(localPreview.current)
       localPreview.current = URL.createObjectURL(chosen)
-      setPreview(localPreview.current); setFile(chosen); setStoragePath(''); setJobId('')
+      setPreview(localPreview.current); setFile(chosen); setStoragePath(''); setJobId(''); onJobChange?.('')
     } catch (failure) { setError(describeError(failure)) }
   }
   const drop = (event: DragEvent) => { event.preventDefault(); void chooseFile(event.dataTransfer.files[0]) }
   const startReview = (parsed: ExtractedSchedule, id: string, savedRows?: unknown, syncDraft = false) => {
-    setExtraction(parsed); setJobId(id)
+    setExtraction(parsed); setJobId(id); if (id) onJobChange?.(id)
     const fresh: ReviewRow[]=parsed.entries.map(entry => {
       const matches = [...internalVenues, ...external].filter(venue => entry.venue && normalizeScheduleName(str(venue.name)) === normalizeScheduleName(entry.venue))
       const venue = matches.length === 1 ? matches[0] : null
@@ -111,7 +112,7 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
     const { data, error: failure } = await client.rpc('register_schedule_extraction', { p_storage_path:path, p_extraction:extracted })
     if (failure) throw failure
     if (!data?.id) throw new Error('No se pudo registrar la extracción.')
-    setJobId(data.id)
+    setJobId(data.id); onJobChange?.(data.id)
   }
   const retrySource = async () => {
     if (!pendingExtraction.current || busy) return
@@ -176,6 +177,11 @@ export default function ScheduleImport({ relations, externalVenues, onClose, onI
       setPreview(signed.data.signedUrl); setStoragePath(data.storage_path); startReview(parseScheduleExtraction(data.extraction), data.id, restoredRows, localIsNewer)
     } catch (failure) { setError(describeError(failure)) } finally { setBusy(false) }
   }
+  useEffect(() => {
+    if (!resumeJobId || attemptedResume.current) return
+    attemptedResume.current = true
+    void resume({ id: resumeJobId })
+  }, [resumeJobId])
   const update = (index: number, values: Partial<ReviewRow>) => { setRows(previous => previous.map((row, i) => i === index ? { ...row, ...values, action: 'insert', target_id: null, decision: 'insert' } : row)); setReviewed(false); setDuplicates([]); setStep('review') }
   const validation = (row: ReviewRow) => {
     const valid = validateScheduleEntry(row, row.category_id)

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { ArrowLeft, ArrowRight, ExternalLink, FilePlus2, LoaderCircle, LogOut, Menu, Pencil, Search, Trash2, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { clearAdminUiState, readAdminUiState, writeAdminUiState } from '../lib/adminUiState';
 import { useContent } from '../lib/content';
 import { describeError } from '../admin/form';
 import { sections, weekdays, type Row, type Section } from '../admin/config';
@@ -13,6 +14,7 @@ import { ConfirmDialog, StatusBadge } from '../admin/components';
 import '../admin.css';
 
 type Status = 'loading'|'signed-out'|'pending'|'ready'|'config-missing'|'error';
+type EditorSession = { route: string; sectionKey: string; rowId: string | null };
 
 function valueLabel(row: Row, section: Section, relations: Record<string, Row[]>): string {
   if (section.key === 'training_schedules') return `${relations.categories?.find(c => c.id === row.category_id)?.name || 'Categoría'} · ${weekdays[Number(row.weekday)] || ''} ${String(row.start_time || '').slice(0,5)}`;
@@ -101,7 +103,25 @@ export default function Admin() {
     } catch (error) { setLoadError(describeError(error)); } finally { setLoading(false); }
   }, [section, sectionSlug, status, isSchedule, page]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setPage(0); setEditing(null); setDeleting(null); setSearch(''); setSidebar(false); }, [sectionSlug]);
+  useEffect(() => {
+    setPage(0); setEditing(null); setDeleting(null); setSearch(''); setSidebar(false);
+    const userId = sessionRef.current?.user.id;
+    if (userId && readAdminUiState<EditorSession>(userId, 'editor')?.route !== (sectionSlug || '')) clearAdminUiState(userId, 'editor');
+  }, [sectionSlug]);
+  useEffect(() => {
+    const userId = session?.user.id;
+    if (status !== 'ready' || !userId || editing) return;
+    const saved = readAdminUiState<EditorSession>(userId, 'editor');
+    if (!saved || saved.route !== (sectionSlug || '') || !sections.some(item => item.key === saved.sectionKey)) return;
+    let active = true;
+    if (!saved.rowId) setEditing({ sectionKey: saved.sectionKey });
+    else void supabase!.from(saved.sectionKey).select('*').eq('id', saved.rowId).maybeSingle().then(({ data, error }) => {
+      if (!active) return;
+      if (error || !data) clearAdminUiState(userId, 'editor');
+      else setEditing({ sectionKey: saved.sectionKey, row: data as Row });
+    });
+    return () => { active = false; };
+  }, [status, session?.user.id, sectionSlug, editing]);
 
   const signIn = async (event: FormEvent) => {
     event.preventDefault(); if (!supabase) return;
@@ -127,7 +147,7 @@ export default function Admin() {
     if (error) setAuthError(describeError(error)); else if (data) setStatus('ready'); else setAuthMessage('Tu cuenta sigue pendiente de aprobación.');
     setAuthLoading(false);
   };
-  const signOut = async () => { if (!supabase) return; await supabase.auth.signOut(); setStatus('signed-out'); setRows([]); };
+  const signOut = async () => { if (!supabase) return; if (session) { clearAdminUiState(session.user.id, 'editor'); clearAdminUiState(session.user.id, 'schedule'); } await supabase.auth.signOut(); setStatus('signed-out'); setRows([]); };
   const remove = async () => {
     if (!supabase || !deleting) return;
     setBusyDelete(true);
@@ -142,22 +162,26 @@ export default function Admin() {
   if (status === 'error') return <div className="admin-auth"><div className="admin-auth__card"><h1>No se pudo verificar el acceso</h1><p>{authError || 'Revisá la conexión y la configuración de Supabase.'}</p><button className="admin-btn admin-btn--ghost" type="button" onClick={() => window.location.reload()}>Intentar de nuevo</button><Link to="/">Volver al sitio</Link></div></div>;
   if (status === 'signed-out') return <div className="admin-auth"><div className="admin-auth__card"><img src="/images/logo-black.png" alt=""/><p className="admin-kicker">CORAZÓN MORAVIANO</p><h1>{registerMode ? 'Solicitar acceso' : 'Administración'}</h1><p>{registerMode ? 'Creá una cuenta con correo y contraseña. Otro administrador deberá aprobarla.' : 'Ingresá con tu cuenta. Podés crear una nueva para solicitar acceso.'}</p><form onSubmit={e => void (registerMode ? signUp(e) : signIn(e))}><label>Correo electrónico<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)}/></label><label>Contraseña<input type="password" autoComplete={registerMode ? 'new-password' : 'current-password'} minLength={registerMode ? 12 : undefined} required value={password} onChange={e => setPassword(e.target.value)}/></label>{registerMode && <small>12 caracteres mínimo; incluí minúscula, mayúscula, número y símbolo.</small>}{authError && <p className="admin-notice" role="alert">{authError}</p>}{authMessage && <p className="admin-notice" role="status">{authMessage}</p>}<button className="admin-btn admin-btn--primary" type="submit" disabled={authLoading}>{authLoading ? 'Procesando…' : registerMode ? 'Crear cuenta' : 'Ingresar'} <ArrowRight size={17}/></button></form><button className="admin-auth__switch" type="button" onClick={() => { setRegisterMode(!registerMode); setAuthError(''); setAuthMessage(''); setPassword(''); }}>{registerMode ? 'Ya tengo cuenta · Ingresar' : 'Crear cuenta para solicitar acceso'}</button><Link to="/">← Volver al sitio</Link></div></div>;
   if (status === 'pending') return <div className="admin-auth"><div className="admin-auth__card"><h1>Solicitud pendiente</h1><p>La cuenta <strong>{session?.user.email}</strong> está registrada. Otro administrador debe aprobarla antes de entrar al panel.</p>{authError && <p className="admin-notice" role="alert">{authError}</p>}{authMessage && <p className="admin-notice" role="status">{authMessage}</p>}<button className="admin-btn admin-btn--primary" type="button" onClick={() => void checkApproval()} disabled={authLoading}>{authLoading ? 'Comprobando…' : 'Comprobar aprobación'}</button><button className="admin-btn admin-btn--ghost" type="button" onClick={() => void signOut()}>Cerrar sesión</button><Link to="/">Volver al sitio</Link></div></div>;
-  const openEditor = (sectionKey: string, row?: Row) => setEditing({sectionKey,row});
-  const saved = () => { setEditing(null); setFlash('Cambios guardados.'); setRevision(r => r + 1); void load(); refreshPublic(); };
+  const openEditor = (sectionKey: string, row?: Row) => {
+    if (session) writeAdminUiState<EditorSession>(session.user.id, 'editor', { route: sectionSlug || '', sectionKey, rowId: row?.id || null });
+    setEditing({sectionKey,row});
+  };
+  const closeEditor = () => { if (session) clearAdminUiState(session.user.id, 'editor'); setEditing(null); };
+  const saved = () => { closeEditor(); setFlash('Cambios guardados.'); setRevision(r => r + 1); void load(); refreshPublic(); };
   const editSection = editing ? sections.find(s => s.key === editing.sectionKey) : undefined;
   return <div className="admin-app">
     <aside className={"admin-sidebar " + (sidebar ? "admin-sidebar--open" : "")}><Link to="/" className="admin-logo"><img src="/images/logo-white.png" alt=""/> CORAZÓN<br/>MORAVIANO</Link><p className="admin-sidebar__label">GESTIÓN DEL CLUB</p><nav aria-label="Administración">{sections.map(s => <button type="button" key={s.key} className={(s.key === 'training_schedules' ? isSchedule : !isSchedule && sectionSlug !== 'access' && s.key === section.key) ? 'active' : ''} onClick={() => navigate('/admin/' + (s.key === 'training_schedules' ? 'fechas' : s.key))}>{s.label}<ArrowRight size={15}/></button>)}<button type="button" className={sectionSlug === 'access' ? 'active' : ''} onClick={() => navigate('/admin/access')}>Administradores<ArrowRight size={15}/></button></nav><div className="admin-sidebar__foot"><a href="/" target="_blank" rel="noopener noreferrer">Ver sitio <ExternalLink size={16}/></a><button type="button" onClick={() => void signOut()}><LogOut size={16}/> Salir</button></div></aside>
     {sidebar && <button className="admin-overlay" type="button" aria-label="Cerrar menú" onClick={() => setSidebar(false)}/>}
     <div className="admin-workspace"><div className="admin-topbar"><button className="admin-icon admin-toggle" type="button" aria-label="Abrir menú" onClick={() => setSidebar(true)}><Menu/></button><span>Panel del club</span><span className="admin-topbar__user">{session?.user.email}</span></div><main className="admin-main">
       {flash && <div className="admin-flash" role="status">{flash}<button type="button" aria-label="Cerrar mensaje" onClick={() => setFlash('')}><X size={15}/></button></div>}
-      {sectionSlug === 'access' ? <Access currentUserId={session!.user.id}/> : isSchedule ? <>{loadError && <p className="admin-notice" role="alert">{loadError}</p>}<Schedule relations={relations} onEdit={openEditor} onRefresh={refreshPublic} revision={revision}/></> : <>
+      {sectionSlug === 'access' ? <Access currentUserId={session!.user.id}/> : isSchedule ? <>{loadError && <p className="admin-notice" role="alert">{loadError}</p>}<Schedule userId={session!.user.id} relations={relations} onEdit={openEditor} onRefresh={refreshPublic} revision={revision}/></> : <>
         <div className="admin-page-head"><div><p className="admin-kicker">ADVCM / ADMINISTRACIÓN</p><h1>{section.label}</h1><p>{section.description}</p></div>{!section.singleton && <button className="admin-btn admin-btn--primary" type="button" onClick={() => openEditor(section.key)}><FilePlus2 size={17}/> Crear {section.singular}</button>}</div>
         <div className="admin-list"><div className="admin-list__top"><h2>Registros <span>{total}</span></h2>{!section.singleton && <label className="admin-search"><Search size={17}/><input type="search" aria-label="Buscar en esta página" placeholder="Buscar en esta página" value={search} onChange={e => setSearch(e.target.value)}/></label>}</div>
           {loadError ? <div className="admin-empty"><p>{loadError}</p><button className="admin-btn admin-btn--ghost" type="button" onClick={() => void load()}>Reintentar</button></div> : loading ? <div className="admin-empty" role="status"><LoaderCircle className="spin"/> Cargando registros…</div> : shown.length ? <div className="admin-rows">{shown.map(row => <div className="admin-row" key={row.id}><div className="admin-row__main"><strong>{valueLabel(row,section,relations)}</strong>{section.visibility ? <StatusBadge visible={Boolean(row[section.visibility])}/> : <span>{section.singleton ? 'Configuración general' : ''}</span>}</div><div className="admin-row__actions"><button type="button" onClick={() => openEditor(section.key,row)}><Pencil size={15}/> Editar</button>{!section.singleton && <button type="button" className="danger" onClick={() => setDeleting(row)}><Trash2 size={15}/> Eliminar</button>}</div></div>)}</div> : <div className="admin-empty"><p>{search ? 'No hay coincidencias en esta página.' : 'Todavía no hay registros en esta sección.'}</p>{!search && !section.singleton && <button className="admin-btn admin-btn--ghost" type="button" onClick={() => openEditor(section.key)}>Crear primero <ArrowRight size={15}/></button>}</div>}
         </div>{total > 50 && <nav className="admin-pagination" aria-label="Páginas de registros"><button type="button" className="admin-btn admin-btn--ghost" disabled={page === 0 || loading} onClick={() => setPage(p => p - 1)}><ArrowLeft size={16}/>Anterior</button><span>Página {page + 1} de {Math.ceil(total / 50)}</span><button type="button" className="admin-btn admin-btn--ghost" disabled={(page + 1) * 50 >= total || loading} onClick={() => setPage(p => p + 1)}>Siguiente<ArrowRight size={16}/></button></nav>}
       </>}
     </main></div>
-    {editing && editSection && <Editor key={editing.sectionKey + (editing.row?.id || 'new')} section={editSection} row={editing.row} relations={relations} onCancel={() => setEditing(null)} onSaved={saved}/>}
+    {editing && editSection && <Editor key={editing.sectionKey + (editing.row?.id || 'new')} section={editSection} row={editing.row} relations={relations} onCancel={closeEditor} onSaved={saved}/>}
     {deleting && <ConfirmDialog title={'¿Eliminar ' + section.singular + '?'} message={'Se eliminará “' + valueLabel(deleting,section,relations) + '”. Esta acción no se puede deshacer desde este panel.'} onConfirm={() => void remove()} onCancel={() => setDeleting(null)} busy={busyDelete}/>}
   </div>;
 }

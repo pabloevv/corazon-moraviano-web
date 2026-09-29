@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, List, LoaderCircle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { clearAdminUiState, readAdminUiState, writeAdminUiState } from '../lib/adminUiState'
 import { calendarDays, costaRicaDay, displayDay, displayTime, recurringDays, shiftCalendar } from '../lib/calendar'
 import { describeError, toCostaRicaInput } from './form'
 import { isScheduleDate } from '../lib/scheduleImport'
@@ -12,21 +13,25 @@ import { clearFormDraft, formDraftKey, isStaleFormDraft, readFormDraft, writeFor
 
 type Activity = { key: string; table: string; row: Row; type: 'training' | 'match' | 'other'; title: string; date: string; start: string | null; end: string | null; category: string; venue: string; venueKey: string; recurring: boolean; private: Row | undefined }
 type ScheduleData = { matches: Row[]; events: Row[]; activities: Row[]; recurring: Row[]; details: Row[]; external: Row[] }
+type ScheduleUiState = { kind: 'create' | 'selected' | 'activity' | 'import'; day: string; view: 'month' | 'week' | 'list'; key?: string; rowId?: string; jobId?: string }
 const emptyData: ScheduleData = { matches: [], events: [], activities: [], recurring: [], details: [], external: [] }
 const labels = { training: 'Entrenamiento', match: 'Partido', other: 'Actividad' }
 const statuses: Record<string, string> = { scheduled: 'Programado', live: 'En curso', finished: 'Finalizado', postponed: 'Pospuesto', cancelled: 'Cancelado' }
 const text = (value: unknown) => value == null ? '' : String(value)
 const nullable = (value: string) => value.trim() || null
 
-export default function Schedule({ relations, onEdit, onRefresh, revision = 0 }: { relations: Record<string, Row[]>; onEdit: (sectionKey: string, row?: Row) => void; onRefresh: () => void; revision?: number }) {
-  const [day, setDay] = useState(costaRicaDay)
-  const [view, setView] = useState<'month' | 'week' | 'list'>('month')
+export default function Schedule({ userId, relations, onEdit, onRefresh, revision = 0 }: { userId: string; relations: Record<string, Row[]>; onEdit: (sectionKey: string, row?: Row) => void; onRefresh: () => void; revision?: number }) {
+  const restoredUi = useRef(readAdminUiState<ScheduleUiState>(userId, 'schedule')).current
+  const [day, setDay] = useState(() => restoredUi && isScheduleDate(restoredUi.day) ? restoredUi.day : costaRicaDay())
+  const [view, setView] = useState<'month' | 'week' | 'list'>(() => restoredUi && ['month','week','list'].includes(restoredUi.view) ? restoredUi.view : 'month')
   const [category, setCategory] = useState(''), [kind, setKind] = useState(''), [venue, setVenue] = useState('')
   const [data, setData] = useState<ScheduleData>(emptyData)
   const [loading, setLoading] = useState(true), [notice, setNotice] = useState('')
+  const [hasLoaded, setHasLoaded] = useState(false)
   const [selected, setSelected] = useState<Activity | null>(null), [deleting, setDeleting] = useState<Activity | null>(null)
-  const [busyDelete, setBusyDelete] = useState(false), [importing, setImporting] = useState(false), [creating, setCreating] = useState(false)
+  const [busyDelete, setBusyDelete] = useState(false), [importing, setImporting] = useState(restoredUi?.kind === 'import'), [creating, setCreating] = useState(restoredUi?.kind === 'create')
   const [editor, setEditor] = useState<{ row?: Row; private?: Row } | null>(null)
+  const [pendingUi, setPendingUi] = useState(restoredUi?.kind === 'selected' || restoredUi?.kind === 'activity' ? restoredUi : null)
   const [showRecurring, setShowRecurring] = useState(false), [sourceUrl, setSourceUrl] = useState('')
   const days = useMemo(() => calendarDays(day, view), [day, view])
   const first = days[0], last = days[days.length - 1]
@@ -53,7 +58,7 @@ export default function Schedule({ relations, onEdit, onRefresh, revision = 0 }:
       if (detailError) throw detailError
       setData({ matches, events, activities, recurring, external, details: detailResults.flatMap(result => (result.data || []) as Row[]) })
       if (results.some(result => result.data?.length === 1000)) setNotice('El período contiene demasiadas actividades. Usá la vista semanal para ver todos los registros.')
-    } catch (error) { setNotice(`No se pudo cargar Fechas. ${describeError(error)}`) } finally { setLoading(false) }
+    } catch (error) { setNotice(`No se pudo cargar Fechas. ${describeError(error)}`) } finally { setLoading(false); setHasLoaded(true) }
   }, [first, last, revision])
   useEffect(() => { void load() }, [load])
   useEffect(() => { setSourceUrl('') }, [selected])
@@ -83,6 +88,19 @@ export default function Schedule({ relations, onEdit, onRefresh, revision = 0 }:
     return items.sort((a, b) => `${a.date}${a.start || '99'}`.localeCompare(`${b.date}${b.start || '99'}`))
   }, [data, relations, first, last])
   const filtered = activities.filter(item => (!category || item.category === category) && (!kind || item.type === kind) && (!venue || item.venueKey === venue))
+  useEffect(() => {
+    if (!pendingUi || loading) return
+    const item = activities.find(candidate => pendingUi.kind === 'selected' ? candidate.key === pendingUi.key : candidate.table === 'sports_activities' && candidate.row.id === pendingUi.rowId)
+    if (item) {
+      if (pendingUi.kind === 'selected') setSelected(item)
+      else setEditor({ row: item.row, private: item.private })
+    } else if (pendingUi.kind === 'activity' && !pendingUi.rowId) setEditor({})
+    else clearAdminUiState(userId, 'schedule')
+    setPendingUi(null)
+  }, [activities, loading, pendingUi, userId])
+  const remember = (next: Omit<ScheduleUiState, 'day' | 'view'>) => writeAdminUiState(userId, 'schedule', { ...next, day, view })
+  const closeScheduleModal = () => { clearAdminUiState(userId, 'schedule'); setSelected(null); setEditor(null); setImporting(false); setCreating(false) }
+  const openActivity = (item?: { row?: Row; private?: Row }) => { remember({ kind: 'activity', rowId: item?.row?.id }); setEditor(item || {}) }
   const categoryName = (id: string) => text(relations.categories?.find(row => row.id === id)?.name) || 'Sin categoría'
   const remove = async () => {
     if (!deleting || !supabase) return
@@ -90,7 +108,7 @@ export default function Schedule({ relations, onEdit, onRefresh, revision = 0 }:
     try {
       const { error } = await supabase.from(deleting.table).delete().eq('id', deleting.row.id).select('id').single()
       if (error) throw error
-      setDeleting(null); setSelected(null); refreshed()
+      setDeleting(null); closeScheduleModal(); refreshed()
     } catch (error) { setNotice(describeError(error)); setDeleting(null) } finally { setBusyDelete(false) }
   }
   const showSource = async (id: unknown) => {
@@ -103,10 +121,10 @@ export default function Schedule({ relations, onEdit, onRefresh, revision = 0 }:
       setSourceUrl(result.data.signedUrl)
     } catch (error) { setNotice(describeError(error)) }
   }
-  const edit = (item: Activity) => { setSelected(null); if (item.table === 'sports_activities') setEditor({ row: item.row, private: item.private }); else onEdit(item.table, item.row) }
-  const card = (item: Activity, compact = false) => <button key={item.key} type="button" className={`schedule-card schedule-card--${item.type} ${compact ? 'schedule-card--compact' : ''}`} onClick={() => setSelected(item)}><span className="schedule-card__time">{displayTime(item.start)}{!compact && item.end ? ` – ${displayTime(item.end)}` : ''}</span><strong>{item.title}</strong><span>{categoryName(item.category)}</span>{!compact && <span>{item.venue}</span>}<small>{item.recurring ? 'Semanal' : item.private?.source_import_id ? 'Importado · ' : ''}{!item.recurring && (item.row.is_published ? 'Público' : 'Borrador')}</small></button>
+  const edit = (item: Activity) => { setSelected(null); if (item.table === 'sports_activities') openActivity({ row: item.row, private: item.private }); else { clearAdminUiState(userId, 'schedule'); onEdit(item.table, item.row) } }
+  const card = (item: Activity, compact = false) => <button key={item.key} type="button" className={`schedule-card schedule-card--${item.type} ${compact ? 'schedule-card--compact' : ''}`} onClick={() => { remember({ kind: 'selected', key: item.key }); setSelected(item) }}><span className="schedule-card__time">{displayTime(item.start)}{!compact && item.end ? ` – ${displayTime(item.end)}` : ''}</span><strong>{item.title}</strong><span>{categoryName(item.category)}</span>{!compact && <span>{item.venue}</span>}<small>{item.recurring ? 'Semanal' : item.private?.source_import_id ? 'Importado · ' : ''}{!item.recurring && (item.row.is_published ? 'Público' : 'Borrador')}</small></button>
   return <section className="schedule" aria-label="Fechas">
-    <div className="admin-page-head"><div><p className="admin-kicker">PLANIFICACIÓN DEPORTIVA</p><h1>Fechas</h1><p>Entrenamientos, partidos y actividades. Hora de Costa Rica.</p></div><div className="schedule-actions"><button className="admin-btn admin-btn--ghost" onClick={() => setCreating(true)}><Plus size={16}/>Crear actividad</button><button className="admin-btn admin-btn--primary" onClick={() => setImporting(true)}><Download size={16}/>Importar horario</button></div></div>
+    <div className="admin-page-head"><div><p className="admin-kicker">PLANIFICACIÓN DEPORTIVA</p><h1>Fechas</h1><p>Entrenamientos, partidos y actividades. Hora de Costa Rica.</p></div><div className="schedule-actions"><button className="admin-btn admin-btn--ghost" onClick={() => { remember({ kind: 'create' }); setCreating(true) }}><Plus size={16}/>Crear actividad</button><button className="admin-btn admin-btn--primary" onClick={() => { remember({ kind: 'import' }); setImporting(true) }}><Download size={16}/>Importar horario</button></div></div>
     {notice && <p className="admin-notice" role="status">{notice}<button className="admin-icon" aria-label="Reintentar carga" onClick={() => void load()}><RefreshCw size={16}/></button></p>}
     <div className="schedule-filters"><label>Categoría<SearchableSelect value={category} onChange={setCategory} options={(relations.categories || []).map(row => ({ value: row.id, label: text(row.name) }))} placeholder="Todas las categorías"/></label><label>Actividad<select value={kind} onChange={event => setKind(event.target.value)}><option value="">Todos los tipos</option><option value="training">Entrenamientos</option><option value="match">Partidos</option><option value="other">Otras actividades</option></select></label><label>Sede<SearchableSelect value={venue} onChange={setVenue} options={[...(relations.venues || []), ...data.external].map(row => ({ value: row.id, label: text(row.name) }))} placeholder="Todas las sedes"/></label><div className="admin-field"><label htmlFor="calendar-date">Ir a fecha</label><DateTimePicker id="calendar-date" value={day} onChange={value => isScheduleDate(value) && setDay(value)} dateOnly/></div></div>
     <div className="schedule-toolbar"><div className="schedule-navigation"><button className="admin-icon" aria-label="Período anterior" onClick={() => setDay(shiftCalendar(day, -1, view))}><ChevronLeft size={18}/></button><button className="admin-btn admin-btn--ghost" onClick={() => setDay(costaRicaDay())}>Hoy</button><button className="admin-icon" aria-label="Período siguiente" onClick={() => setDay(shiftCalendar(day, 1, view))}><ChevronRight size={18}/></button><strong>{view === 'week' ? `${displayDay(first)} – ${displayDay(last)}` : new Intl.DateTimeFormat('es-CR', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(`${day}T12:00:00Z`))}</strong></div><div className="schedule-views" aria-label="Vista del calendario">{([['month', 'Mes'], ['week', 'Semana'], ['list', 'Lista']] as const).map(([key, name]) => <button key={key} className={view === key ? 'active' : ''} aria-pressed={view === key} onClick={() => setView(key)}>{key === 'list' ? <List size={15}/> : <CalendarDays size={15}/>} {name}</button>)}</div></div>
@@ -114,11 +132,11 @@ export default function Schedule({ relations, onEdit, onRefresh, revision = 0 }:
     {loading ? <p className="schedule-loading" role="status"><LoaderCircle className="spin"/> Cargando fechas…</p> : view === 'list' ? <div className="schedule-list">{filtered.length ? days.filter(date => filtered.some(item => item.date === date)).map(date => <section key={date}><h2>{displayDay(date, true)}</h2><div>{filtered.filter(item => item.date === date).map(item => card(item))}</div></section>) : <p className="admin-empty">No hay actividades para estos filtros.</p>}</div> : <div className="schedule-grid-scroll"><div className={`schedule-grid schedule-grid--${view}`}>{['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map(name => <div className="schedule-weekday" key={name}>{name}</div>)}{days.map(date => <section className={`schedule-day ${date === costaRicaDay() ? 'is-today' : ''} ${date.slice(0, 7) !== day.slice(0, 7) && view === 'month' ? 'is-outside' : ''}`} key={date} aria-label={displayDay(date, true)}><header><time dateTime={date}>{Number(date.slice(8))}</time><span>{view === 'week' ? displayDay(date).slice(0, 5) : ''}</span></header>{filtered.filter(item => item.date === date).map(item => card(item, view === 'month'))}</section>)}</div></div>}
     <button className="schedule-recurring-toggle" onClick={() => setShowRecurring(value => !value)} aria-expanded={showRecurring}>{showRecurring ? 'Ocultar' : 'Administrar'} horarios semanales existentes ({data.recurring.length})</button>
     {showRecurring && <div className="admin-list"><div className="admin-list__top"><h2>Horarios semanales</h2><button className="admin-btn admin-btn--ghost" onClick={() => onEdit('training_schedules')}>Nuevo horario semanal</button></div>{data.recurring.map(row => <div className="admin-row" key={row.id}><div className="admin-row__main"><strong>{categoryName(text(row.category_id))}</strong><span>{['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][Number(row.weekday)]} · {displayTime(text(row.start_time))} · {row.is_active ? 'Activo' : 'Inactivo'}</span></div><button className="admin-btn admin-btn--ghost" onClick={() => onEdit('training_schedules', row)}>Editar</button></div>)}</div>}
-    {creating && <AdminModal title="Crear actividad" onClose={() => setCreating(false)}><div className="schedule-create-options"><button onClick={() => { setCreating(false); setEditor({}) }}>Entrenamiento o actividad con fecha</button><button onClick={() => { setCreating(false); onEdit('matches') }}>Partido</button><button onClick={() => { setCreating(false); onEdit('events') }}>Evento del club</button><button onClick={() => { setCreating(false); onEdit('training_schedules') }}>Horario semanal recurrente</button></div></AdminModal>}
-    {selected && <AdminModal title={selected.title} onClose={() => setSelected(null)} wide><div className="schedule-detail"><p><span className={`schedule-badge schedule-badge--${selected.type}`}>{labels[selected.type]}</span> {selected.recurring ? 'Horario recurrente' : statuses[text(selected.row.status)] || 'Evento'} · {selected.row.is_published || selected.row.is_active ? 'Público' : 'Borrador'}</p><dl><div><dt>Fecha</dt><dd>{displayDay(selected.date, true)}</dd></div><div><dt>Categoría</dt><dd>{categoryName(selected.category)}</dd></div><div><dt>Horario</dt><dd>{displayTime(selected.start)}{selected.end ? ` – ${displayTime(selected.end)}` : ''}</dd></div><div><dt>Sede / cancha</dt><dd>{selected.venue} {text(selected.row.court)}</dd></div>{selected.private && <><div><dt>Convocatoria · privado</dt><dd>{selected.private.call_time ? displayTime(text(selected.private.call_time)) : 'Sin confirmar'}</dd></div><div><dt>Entrenadores · privado</dt><dd>{Array.isArray(selected.private.coaches) ? selected.private.coaches.join(', ') : 'Sin asignar'}</dd></div><div><dt>Uniforme · privado</dt><dd>{text(selected.private.uniform) || 'Sin indicación'}</dd></div><div><dt>Observaciones · privado</dt><dd>{text(selected.private.notes) || 'Sin observaciones'}</dd></div></>}</dl>{selected.recurring && <p>Editar o eliminar este horario modifica todas sus repeticiones.</p>}{selected.private?.source_import_id != null && <button className="admin-btn admin-btn--ghost" onClick={() => void showSource(selected.private?.source_import_id)}>Ver horario original</button>}{sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer"><img className="schedule-source" src={sourceUrl} alt="Horario original importado"/></a>}</div><div className="admin-form-actions"><button className="admin-btn admin-btn--danger" onClick={() => setDeleting(selected)}><Trash2 size={16}/>Eliminar</button><button className="admin-btn admin-btn--primary" onClick={() => edit(selected)}><Pencil size={16}/>Editar</button></div></AdminModal>}
+    {creating && <AdminModal title="Crear actividad" onClose={closeScheduleModal}><div className="schedule-create-options"><button onClick={() => { setCreating(false); openActivity() }}>Entrenamiento o actividad con fecha</button><button onClick={() => { closeScheduleModal(); onEdit('matches') }}>Partido</button><button onClick={() => { closeScheduleModal(); onEdit('events') }}>Evento del club</button><button onClick={() => { closeScheduleModal(); onEdit('training_schedules') }}>Horario semanal recurrente</button></div></AdminModal>}
+    {selected && <AdminModal title={selected.title} onClose={closeScheduleModal} wide><div className="schedule-detail"><p><span className={`schedule-badge schedule-badge--${selected.type}`}>{labels[selected.type]}</span> {selected.recurring ? 'Horario recurrente' : statuses[text(selected.row.status)] || 'Evento'} · {selected.row.is_published || selected.row.is_active ? 'Público' : 'Borrador'}</p><dl><div><dt>Fecha</dt><dd>{displayDay(selected.date, true)}</dd></div><div><dt>Categoría</dt><dd>{categoryName(selected.category)}</dd></div><div><dt>Horario</dt><dd>{displayTime(selected.start)}{selected.end ? ` – ${displayTime(selected.end)}` : ''}</dd></div><div><dt>Sede / cancha</dt><dd>{selected.venue} {text(selected.row.court)}</dd></div>{selected.private && <><div><dt>Convocatoria · privado</dt><dd>{selected.private.call_time ? displayTime(text(selected.private.call_time)) : 'Sin confirmar'}</dd></div><div><dt>Entrenadores · privado</dt><dd>{Array.isArray(selected.private.coaches) ? selected.private.coaches.join(', ') : 'Sin asignar'}</dd></div><div><dt>Uniforme · privado</dt><dd>{text(selected.private.uniform) || 'Sin indicación'}</dd></div><div><dt>Observaciones · privado</dt><dd>{text(selected.private.notes) || 'Sin observaciones'}</dd></div></>}</dl>{selected.recurring && <p>Editar o eliminar este horario modifica todas sus repeticiones.</p>}{selected.private?.source_import_id != null && <button className="admin-btn admin-btn--ghost" onClick={() => void showSource(selected.private?.source_import_id)}>Ver horario original</button>}{sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer"><img className="schedule-source" src={sourceUrl} alt="Horario original importado"/></a>}</div><div className="admin-form-actions"><button className="admin-btn admin-btn--danger" onClick={() => setDeleting(selected)}><Trash2 size={16}/>Eliminar</button><button className="admin-btn admin-btn--primary" onClick={() => edit(selected)}><Pencil size={16}/>Editar</button></div></AdminModal>}
     {deleting && <ConfirmDialog title="Eliminar actividad" message={deleting.recurring ? 'Se eliminará el horario semanal y todas sus repeticiones del calendario. Esta acción no se puede deshacer.' : 'Se eliminará esta actividad. Los partidos también dejarán de aparecer en Partidos. Esta acción no se puede deshacer.'} onConfirm={() => void remove()} onCancel={() => setDeleting(null)} busy={busyDelete}/>}
-    {editor && <ActivityEditor row={editor.row} details={editor.private} day={day} relations={relations} external={data.external} onClose={() => setEditor(null)} onSaved={() => { setEditor(null); refreshed() }}/>}
-    {importing && <ScheduleImport relations={relations} externalVenues={data.external} onClose={() => setImporting(false)} onImported={refreshed}/>}
+    {editor && <ActivityEditor row={editor.row} details={editor.private} day={day} relations={relations} external={data.external} onClose={closeScheduleModal} onSaved={() => { closeScheduleModal(); refreshed() }}/>}
+    {importing && hasLoaded && relations.categories && <ScheduleImport relations={relations} externalVenues={data.external} resumeJobId={restoredUi?.kind === 'import' ? restoredUi.jobId : undefined} onJobChange={jobId => remember({ kind: 'import', jobId })} onClose={closeScheduleModal} onImported={refreshed}/>}
   </section>
 }
 
