@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, Maximize2, Minus, Plus, RotateCcw } from 'lucide-react'
 import { displayDay, displayTime } from '../lib/calendar'
 import type { ReviewedScheduleEntry } from '../lib/scheduleImport'
 
@@ -14,6 +14,22 @@ type Props = {
   onAdd: () => void; onRemove: (index: number) => void; onSplit: (index: number) => void; onMerge: (from: number, into: number) => void;
 }
 const labels = { TRAINING: 'Entrenamiento', MATCH: 'Partido', OTHER: 'Otra actividad', NEEDS_REVIEW: 'Tipo pendiente' }
+type ReviewIssue = { field: string; message: string }
+export function scheduleReviewIssues(row: ReviewRow, result: Result): ReviewIssue[] {
+  const issues: ReviewIssue[] = []
+  if (!row.category_id) issues.push({ field: 'import-category', message: 'Elegí una categoría registrada; el nombre detectado aún no está vinculado.' })
+  if (!row.date) issues.push({ field: 'import-date', message: 'Completá la fecha de la actividad.' })
+  if (!row.start_time) issues.push({ field: 'import-start_time', message: 'Indicá la hora de inicio. La convocatoria es una hora distinta.' })
+  if (!row.venue_id && !row.external_venue_id) issues.push({ field: 'import-venue', message: row.venue ? 'Vinculá la sede detectada o registrala como sede externa.' : 'Elegí una sede o registrá una sede externa.' })
+  if (!row.title.trim()) issues.push({ field: 'import-title', message: 'Escribí un título para esta actividad.' })
+  if (row.type === 'NEEDS_REVIEW') issues.push({ field: 'import-type', message: 'Confirmá si es entrenamiento, partido u otra actividad.' })
+  if (row.type === 'MATCH' && !row.opponent_name?.trim()) issues.push({ field: 'import-opponent_name', message: 'Ingresá el rival. Si todavía no hay rival, elegí Otra actividad.' })
+  for (const message of result.errors) {
+    const field = /categoría/i.test(message) ? 'import-category' : /fecha/i.test(message) ? 'import-date' : /rival/i.test(message) ? 'import-opponent_name' : /convocatoria/i.test(message) ? 'import-call_time' : /final|fin:/i.test(message) ? 'import-end_time' : /hora|inicio/i.test(message) ? 'import-start_time' : /título/i.test(message) ? 'import-title' : 'import-type'
+    if (!issues.some(issue => issue.field === field)) issues.push({ field, message })
+  }
+  return issues
+}
 const colors = ['#e5a3ed', '#ba9bf4', '#4adbd2', '#54b9ec', '#88cf67', '#f4d76d', '#f4a9a9']
 const colorFor = (value: string) => {
   const name = value.toLocaleLowerCase('es')
@@ -30,6 +46,21 @@ const colorFor = (value: string) => {
 export default function ScheduleComparison({ children, rows, editing, preview, evidence, busy, categories, validation, onSelect, onToggle, onAdd, onRemove, onSplit, onMerge }: Props) {
   const [zoom, setZoom] = useState(1)
   const [mergeFrom, setMergeFrom] = useState<number | null>(null)
+  const [filter, setFilter] = useState<'all' | 'missing' | 'ready'>('all')
+  const [search, setSearch] = useState('')
+  const [focusField, setFocusField] = useState<string | null>(null)
+  const issues = rows.map(row => scheduleReviewIssues(row, validation(row)))
+  const missing = rows.map((_, index) => index).filter(index => issues[index].length > 0 && rows[index].selected)
+  const readyCount = rows.filter((row, index) => row.selected && !issues[index].length).length
+  const nextMissing = missing.find(index => index > (editing ?? -1)) ?? missing.find(index => index !== editing)
+  useEffect(() => {
+    if (!focusField) return
+    const field = document.getElementById(focusField)
+    field?.focus({ preventScroll: true })
+    field?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    setFocusField(null)
+  }, [editing, focusField])
+  const jumpToIssue = (index: number, field: string) => { onSelect(index); setFocusField(field) }
   const frame = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
@@ -67,20 +98,59 @@ export default function ScheduleComparison({ children, rows, editing, preview, e
     viewport.current.scrollTop = drag.current.top - (event.clientY - drag.current.y)
   }
   const reset = () => { setZoom(1); viewport.current?.scrollTo({ left: 0, top: 0 }) }
-  return <div className="schedule-import-review">
+  return <div className="schedule-import-review schedule-review-workspace">
+    <div className="schedule-review-toolbar">
+      <div><h3>Revisá el horario</h3><p>Rojo: falta información. Elegí una fila o saltá al siguiente pendiente.</p></div>
+      <div className="schedule-review-progress" aria-live="polite"><strong>{readyCount} listas</strong><span>{missing.length} seleccionadas con pendientes</span></div>
+      <div className="schedule-review-filters" role="group" aria-label="Filtrar actividades">
+        {([['all', 'Todas'], ['missing', 'Con pendientes'], ['ready', 'Sin pendientes']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}
+      </div>
+      <input type="search" aria-label="Buscar actividad por categoría o sede" placeholder="Buscar categoría, sede o título…" value={search} onChange={event => setSearch(event.target.value)}/>
+      <button type="button" className="admin-btn admin-btn--primary" disabled={busy || nextMissing === undefined} onClick={() => nextMissing !== undefined && onSelect(nextMissing)}>Siguiente pendiente <ArrowRight size={15}/></button>
+    </div>
     <aside className="schedule-original" ref={frame}>
+      <details className="schedule-source-toggle"><summary>Ver imagen original · fila {editing === null ? 'sin seleccionar' : editing + 1}</summary>
       <div className="schedule-compare-head"><h3>Imagen original</h3><div className="schedule-image-tools"><button type="button" aria-label="Reducir zoom" disabled={zoom <= 1} onClick={() => setZoom(value => Math.max(1, value - .5))}><Minus size={15}/></button><span>{Math.round(zoom * 100)}%</span><button type="button" aria-label="Ampliar zoom" disabled={zoom >= 4} onClick={() => setZoom(value => Math.min(4, value + .5))}><Plus size={15}/></button><button type="button" aria-label="Restablecer zoom" onClick={reset}><RotateCcw size={15}/></button><button type="button" aria-label="Pantalla completa" onClick={() => void frame.current?.requestFullscreen()}><Maximize2 size={15}/></button></div></div>
       <div className="schedule-image-viewport" ref={viewport} onPointerDown={panStart} onPointerMove={panMove} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }}>
         <div className="schedule-image-stage" ref={stage} style={{ width: `${zoom * 100}%` }}><img src={preview} alt="Horario original para verificar la extracción" draggable={false}/>{region && <div className="schedule-image-highlight" style={{ left: region.left, top: region.top, width: region.width, height: region.height }} aria-hidden="true"/>}</div>
       </div>
       <p>{region ? 'Fila original resaltada. Arrastrá para desplazar la imagen ampliada.' : 'Compará cada dato con la imagen. Si no hay coordenadas OCR, buscá la fila manualmente.'}</p>
+      </details>
     </aside>
     <section className="schedule-review-records" aria-label="Horario generado">
-      <div className="schedule-compare-head"><div><h3>Horario generado</h3><small>Los cambios aparecen aquí antes de importar.</small></div><button type="button" className="admin-btn admin-btn--ghost" disabled={busy || rows.length >= 100} onClick={onAdd}><Plus size={15}/> Agregar actividad</button></div>
+      <div className="schedule-compare-head"><div><h3>Actividades</h3><small>Seleccioná una fila para corregirla al lado.</small></div><button type="button" className="admin-btn admin-btn--ghost" disabled={busy || rows.length >= 100} onClick={onAdd}><Plus size={15}/> Agregar</button></div>
       <div className="schedule-generated">
-        {grouped.map(([day, indices]) => <section className="schedule-generated-day" key={day}><h4>{day === 'Sin fecha' ? day : displayDay(day, true)}</h4>{indices.map(index => { const row = rows[index], result = validation(row), label = categories.find(category => category.id === row.category_id)?.name || row.category || 'Categoría pendiente'; return <article key={index} className={`schedule-generated-card schedule-generated-card--${result.status} ${editing === index ? 'is-selected' : ''} ${!row.selected ? 'is-skipped' : ''}`} style={{ borderLeftColor: colorFor(label) }}><div className="schedule-generated-card__top"><label><input type="checkbox" checked={row.selected} disabled={busy} onChange={event => onToggle(index, event.target.checked)}/>Importar</label><span className={`schedule-validation schedule-validation--${result.status}`}>{result.status === 'complete' ? 'Completo' : result.status === 'review' ? 'Revisar' : 'Corregir'}</span></div><strong>{label}</strong><p className="schedule-generated-card__type">{labels[row.type]} · {row.title || 'Sin título'}</p><dl><div><dt>Convocatoria</dt><dd>{row.call_time ? displayTime(row.call_time) : '—'}</dd></div><div><dt>Horario</dt><dd>{row.start_time ? displayTime(row.start_time) : 'Pendiente'}{row.end_time ? ` – ${displayTime(row.end_time)}` : ''}</dd></div><div><dt>Sede / cancha</dt><dd>{row.venue || 'Pendiente'}{row.court ? ` · ${row.court}` : ''}</dd></div><div><dt>Entrenadores</dt><dd>{row.coaches.join(', ') || '—'}</dd></div><div><dt>Observaciones</dt><dd>{row.notes || '—'}</dd></div><div><dt>Uniforme</dt><dd>{row.uniform || '—'}</dd></div>{row.competition && <div><dt>Competición</dt><dd>{row.competition}</dd></div>}{row.type === 'MATCH' && <div><dt>Rival</dt><dd>{row.opponent_name || 'Pendiente'}</dd></div>}</dl><div className="schedule-generated-card__actions"><button type="button" onClick={() => onSelect(index)} disabled={busy}>Editar</button><button type="button" onClick={() => onSplit(index)} disabled={busy || rows.length >= 100}>Dividir</button><button type="button" onClick={() => { setMergeFrom(index) }} disabled={busy || rows.length < 2}>{mergeFrom === index ? 'Elegí otra fila' : 'Combinar'}</button>{mergeFrom !== null && mergeFrom !== index && <button type="button" onClick={() => { onMerge(mergeFrom, index); setMergeFrom(null) }} disabled={busy}>Unir aquí</button>}<button type="button" onClick={() => onRemove(index)} disabled={busy || rows.length < 2}>Quitar</button></div></article> })}</section>)}
+        {grouped.map(([day, indices]) => {
+          const visible = indices.filter(index => {
+            const row = rows[index]
+            const text = `${row.category || ''} ${categories.find(category => category.id === row.category_id)?.name || ''} ${row.venue || ''} ${row.title}`.toLocaleLowerCase('es')
+            return (filter === 'all' || (filter === 'missing' ? issues[index].length > 0 : issues[index].length === 0)) && text.includes(search.toLocaleLowerCase('es').trim())
+          })
+          if (!visible.length) return null
+          return <section className="schedule-generated-day" key={day}><h4>{day === 'Sin fecha' ? day : displayDay(day, true)}</h4>{visible.map(index => {
+            const row = rows[index], pending = issues[index], result = validation(row)
+            const label = categories.find(category => category.id === row.category_id)?.name || row.category || 'Categoría pendiente'
+            return <article key={index} className={`schedule-compact-row ${pending.length ? 'has-missing' : 'is-ready'} ${editing === index ? 'is-selected' : ''} ${!row.selected ? 'is-skipped' : ''}`} style={{ borderLeftColor: colorFor(label) }}>
+              <div className="schedule-compact-row__main">
+                <input type="checkbox" className={pending.length ? 'schedule-check--missing' : ''} checked={row.selected} disabled={busy} aria-label={`Incluir fila ${index + 1}: ${label}`} aria-describedby={`review-status-${index}`} onChange={event => onToggle(index, event.target.checked)}/>
+                <button type="button" className="schedule-row-open" aria-pressed={editing === index} disabled={busy} onClick={() => onSelect(index)}><strong>{index + 1}. {label}</strong><span>{row.start_time ? displayTime(row.start_time) : 'Inicio pendiente'}{row.end_time ? ` – ${displayTime(row.end_time)}` : ''} · {labels[row.type]}</span><small>{row.venue || 'Sede pendiente'}{row.court ? ` · ${row.court}` : ''}</small></button>
+                {pending.length ? <AlertCircle size={18} aria-label="Información incompleta"/> : <CheckCircle2 size={18} aria-label="Datos completos"/>}
+              </div>
+              <div id={`review-status-${index}`} className="schedule-row-status">{pending.length ? `${pending.length} ${pending.length === 1 ? 'dato' : 'datos'} por completar` : result.warnings.length ? 'Datos completos · cotejá las advertencias con la imagen' : 'Datos completos'}{!row.selected && ' · No se incluirá'}</div>
+              {pending.length > 0 && <ul className="schedule-row-issues">{pending.map(issue => <li key={issue.field}><button type="button" disabled={busy} onClick={() => jumpToIssue(index, issue.field)}>{issue.message}</button></li>)}</ul>}
+              <details className="schedule-row-more"><summary>Detalles y opciones</summary><dl><div><dt>Uniforme</dt><dd>{row.uniform || 'Sin indicar'}</dd></div><div><dt>Convocatoria</dt><dd>{row.call_time ? displayTime(row.call_time) : 'Sin indicar'}</dd></div><div><dt>Entrenadores</dt><dd>{row.coaches.join(', ') || 'Sin indicar'}</dd></div><div><dt>Observaciones</dt><dd>{row.notes || 'Sin observaciones'}</dd></div></dl><div className="schedule-generated-card__actions"><button type="button" onClick={() => onSplit(index)} disabled={busy || rows.length >= 100}>Dividir</button><button type="button" onClick={() => setMergeFrom(mergeFrom === index ? null : index)} disabled={busy || rows.length < 2}>{mergeFrom === index ? 'Cancelar combinación' : 'Combinar'}</button>{mergeFrom !== null && mergeFrom !== index && <button type="button" onClick={() => { onMerge(mergeFrom, index); setMergeFrom(null) }} disabled={busy}>Unir aquí</button>}<button type="button" onClick={() => onRemove(index)} disabled={busy || rows.length < 2}>Quitar</button></div></details>
+            </article>
+          })}</section>
+        })}
+        {rows.every((row, index) => (filter === 'missing' && !issues[index].length) || (filter === 'ready' && issues[index].length > 0) || !`${row.category || ''} ${categories.find(category => category.id === row.category_id)?.name || ''} ${row.venue || ''} ${row.title}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es').trim())) && <p className="schedule-review-empty">No hay actividades con este filtro. Probá “Todas” o borrá la búsqueda.</p>}
+
       </div>
+    </section>
+    <section className="schedule-review-editor-panel" aria-label="Corregir actividad">
+      <div className="schedule-editor-navigation"><strong>{editing === null ? 'Elegí una actividad' : `Actividad ${editing + 1} de ${rows.length}`}</strong><div><button type="button" disabled={busy || editing === null || editing === 0} onClick={() => editing !== null && onSelect(editing - 1)}>Anterior</button><button type="button" disabled={busy || editing === null || editing >= rows.length - 1} onClick={() => editing !== null && onSelect(editing + 1)}>Siguiente →</button></div></div>
+      {editing !== null && issues[editing]?.length > 0 && <div className="schedule-editor-checklist"><strong>Para completar esta actividad</strong><ul>{issues[editing].map(issue => <li key={issue.field}><button type="button" disabled={busy} onClick={() => jumpToIssue(editing, issue.field)}>{issue.message}</button></li>)}</ul><small>Los cambios se conservan como borrador. El rojo indica datos pendientes, no si la fila está seleccionada.</small></div>}
       {children}
+      {editing === null && <p className="schedule-review-empty">Elegí una fila de la lista para ver sus campos. Tocá cualquier indicación roja para ir directo al dato que falta.</p>}
     </section>
   </div>
 }
