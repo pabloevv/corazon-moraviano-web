@@ -156,7 +156,7 @@ export default function ScheduleImport({ userId, relations, externalVenues, resu
       const {error:failure}=await client.rpc('save_schedule_import_draft',{p_import_id:jobId,p_entries:draftRows})
       if(failure)throw failure
       savedDraft.current=snapshot
-      if(epoch===draftEpoch.current){setDraftState('saved');setError('')}
+      if(epoch===draftEpoch.current)setDraftState('saved')
       return true
     }).catch(failure=>{if(epoch===draftEpoch.current){setDraftState('error');setError('Borrador no guardado. '+describeError(failure))}return false})
     draftQueue.current=task.then(()=>undefined)
@@ -291,13 +291,13 @@ export default function ScheduleImport({ userId, relations, externalVenues, resu
         const pendingEnd = !row.start_time && Boolean(row.end_time)
         if (!pendingMatch && !pendingType && !pendingEnd && !pendingCategory) return row
         const fallbackTitle = row.competition?.trim() || categories.find(category => category.id === row.category_id)?.name || 'Actividad deportiva'
-        const notes = [row.notes?.trim(), pendingMatch || pendingType ? 'Tipo pendiente de confirmar en la imagen; guardado como actividad sin publicar.' : '', pendingCategory ? `Categoría pendiente de asignar (${row.category || 'no detectada'}); guardado como actividad sin publicar.` : '', pendingEnd ? `Hora final detectada (${row.end_time}); inicio pendiente.` : ''].filter(Boolean).join('\n').slice(0, 3000)
+        const notes = [row.notes?.trim(), pendingMatch || pendingType ? 'Tipo pendiente de confirmar en la imagen; guardado como actividad sin publicar.' : '', pendingCategory ? `Categoría pendiente de asignar (${row.category || 'no detectada'}); guardado como actividad sin publicar.` : '', pendingEnd ? `Hora final detectada (${row.end_time}); inicio pendiente.` : ''].filter((note, index, all) => Boolean(note) && all.indexOf(note) === index).join('\n').slice(0, 3000)
         return { ...row, type: pendingMatch || pendingType || pendingCategory ? 'OTHER' as const : row.type, title: pendingMatch || pendingCategory ? fallbackTitle : row.title.trim() || fallbackTitle, opponent_name: pendingMatch || pendingType || pendingCategory ? null : row.opponent_name, notes: notes || null, end_time: pendingEnd ? null : row.end_time }
       })
       const invalid = normalizedRows.findIndex(row => row.selected && validation(row).errors.length)
       if (invalid !== -1) { setRows(normalizedRows); setError(`Fila ${invalid + 1}: ${validation(normalizedRows[invalid]).errors.join(' ')}`); setEditing(invalid); return }
       const venueRows = await resolveDetectedVenues(normalizedRows)
-      const preparedRows = venueRows.map(row => row.selected && !row.category_id ? { ...row, type:'OTHER' as const, opponent_name:null, title:row.title.trim() || row.competition?.trim() || 'Actividad deportiva', target_id:row.target_id || crypto.randomUUID(), notes:[row.notes?.trim(), `Categoría pendiente de asignar (${row.category || 'no detectada'}); guardado como actividad sin publicar.`].filter(Boolean).join('\n').slice(0,3000) } : row)
+      const preparedRows = venueRows.map(row => row.selected && !row.category_id ? { ...row, type:'OTHER' as const, opponent_name:null, title:row.title.trim() || row.competition?.trim() || 'Actividad deportiva', target_id:row.target_id || crypto.randomUUID(), notes:[row.notes?.trim(), `Categoría pendiente de asignar (${row.category || 'no detectada'}); guardado como actividad sin publicar.`].filter((note,index,all)=>Boolean(note)&&all.indexOf(note)===index).join('\n').slice(0,3000) } : row)
       setRows(preparedRows)
       const unclassified = preparedRows.filter(row => row.selected && !row.category_id)
       if (unclassified.length) {
