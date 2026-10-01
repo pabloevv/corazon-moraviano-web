@@ -1,5 +1,9 @@
 import { recurringDays } from './calendar';
-import type { PublicActivity, Schedule, Venue } from './content';
+import type { CalendarCategory, PublicActivity, Schedule, Venue } from './content';
+
+export function agendaCategories(active: CalendarCategory[], labels: CalendarCategory[]): CalendarCategory[] {
+  return [...new Map([...active, ...labels].map(category => [category.id, category])).values()];
+}
 
 /** Legacy weekly schedules remain readable; dated corrections take precedence. */
 export function publicAgenda(activities: PublicActivity[], schedules: Schedule[], venues: Venue[], from: string, to: string): PublicActivity[] {

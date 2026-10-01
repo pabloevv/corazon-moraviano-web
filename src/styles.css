@@ -9,7 +9,7 @@
 :root{font-family:'Montserrat',sans-serif;color:#244B71;background:#fffefa;font-synthesis:none;--blue:#1E73B6;--cream:#FFFEEF;--turquoise:#29A29B;--gray:#848683;--navy:#244B71;--deep:#0F667A;--royal:#185299;--display:'Alfa Slab One',Georgia,serif;--container:1240px;--shadow:0 18px 56px rgba(36,75,113,.11)}
 *,*::before,*::after{box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{margin:0;min-width:320px}
+body{margin:0;min-width:320px;overflow-wrap:anywhere}
 :root{--muted:#5e7a84}
 body.menu-open{overflow:hidden}
 button,input,select,textarea{font:inherit}
@@ -283,3 +283,30 @@ p{line-height:1.7}
 @media(max-width:520px){.staff-card{grid-template-columns:1fr}.staff-card__portrait{height:260px;min-height:0}.staff-card__portrait img{object-position:center 30%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 .agenda-card__uniform{display:flex;align-items:flex-start;gap:9px;margin:0 0 18px;font-size:.72rem;line-height:1.6;color:var(--navy)}.agenda-card__uniform>svg{flex:none;margin-top:2px}
+
+/* Content must be allowed to shrink before words wrap, including long names. */
+.header-main>*,.section-heading>*,.join-band__inner>*,.footer-grid>*,.contact-strip__inner>*,.steps>div>div,.contact-options a div,.contact-location div,.agenda-card__venue>div,.agenda-card__uniform>span{min-width:0}
+.button,.text-link{min-width:0;max-width:100%}.button>svg,.header-cta>svg,.menu-button>svg,.contact-options>a>svg:last-child,.agenda-day>h2>svg,.agenda-card__time>svg{flex-shrink:0}
+.select-label select{min-width:0;max-width:100%}.filter-selects{min-width:0}.filter-selects .select-label{min-width:0}
+.filter-selection{display:none}
+.match-card__address{margin:0;padding:12px 22px;color:#5f7782;font-size:.8rem;line-height:1.6}
+@media(max-width:1120px){.header-main{gap:14px}.nav-desktop{display:none}.menu-button{display:block}.nav-mobile{display:flex;position:fixed;top:113px;left:0;right:0;bottom:0;z-index:30;flex-direction:column;padding:20px 24px 50px;background:var(--cream);overflow-y:auto;visibility:hidden;opacity:0;transform:translateY(-10px);transition:opacity .2s,transform .2s,visibility .2s}.nav-mobile--open{visibility:visible;opacity:1;transform:translateY(0)}.nav-mobile a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid #d7e6e6;font-size:1.05rem;font-weight:800}.nav-mobile a svg{flex:none}.nav-mobile__cta{margin-top:14px;padding:14px!important;background:var(--blue);color:white}.header-actions{margin-left:auto}.hero__ticker .container{white-space:normal;flex-wrap:wrap;justify-content:center;text-align:center;gap:8px 16px}.hero__ticker span:nth-child(n+3){display:none}.social-card__copy>p{display:block;-webkit-line-clamp:unset;overflow:visible;min-height:0}}
+@media(max-width:900px){.nav-mobile{top:101px}.hero h1{white-space:normal}.hero__grid{grid-template-columns:minmax(0,1fr) minmax(0,.55fr)}}
+@media(max-width:1120px){.category-card{display:flex;flex-direction:column}.category-card__content{position:relative;margin-top:auto;padding-top:75px}.category-carousel__slide>.category-card{display:flex;height:100%}.social-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){
+  .header-main{gap:8px}.header-actions{gap:4px}.brand img{flex:none}.header-cta{white-space:normal;text-align:center}.menu-button{flex:none}
+  .hero__kicker span{flex:none}.hero__ticker .container{width:calc(100% - 34px);white-space:normal;gap:8px 16px;justify-content:center;text-align:center}.hero__ticker span{min-width:0}
+  .next-grid,.result-grid,.news-grid,.social-grid,.about-grid,.detail-grid,.about-page-grid,.registration-grid,.contact-grid,.match-list{grid-template-columns:minmax(0,1fr)}
+  .next-intro h2{font-size:clamp(2rem,9vw,2.7rem)}.section-heading>div{width:100%}
+  .category-card{display:flex;flex-direction:column}.category-card__content{position:relative;margin-top:auto;padding-top:75px}.category-carousel__slide>.category-card{display:flex;height:auto;min-height:300px}
+  .event-card{grid-template-columns:60px minmax(0,1fr) 18px}.event-card>svg{width:18px}.event-card:hover{padding-inline:0}
+  .match-card__top,.match-card__bottom{flex-wrap:wrap}.match-card__body{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}.match-card__bottom span:first-child{align-items:flex-start}.match-card__bottom svg{flex:none}.match-card__center{max-width:95px;font-size:.75rem}.match-card__team{font-size:.78rem}.match-card__address{padding-inline:12px}
+  .filters,.filter-selects{width:100%}.filter-selects{display:grid;grid-template-columns:minmax(0,1fr)}.select-label{display:grid;gap:7px;white-space:normal;width:100%}.select-label select{width:100%}.select-label svg{top:36px;bottom:auto}.filter-tabs button{min-width:0;max-width:100%;overflow-wrap:anywhere}.filter-selection{display:block;font-size:.75rem;font-weight:500;line-height:1.6;overflow-wrap:anywhere}
+  .social-card__copy>p{display:block;-webkit-line-clamp:unset;overflow:visible;min-height:0}.social-card__meta{flex-wrap:wrap}.social-card__original{gap:10px}.social-card__original svg{flex:none}
+  .info-panel,.registration-panel{padding:22px}.registration-form{min-width:0;padding:16px}.steps>div{gap:16px}.steps>div>span{flex:none}
+  .contact-options>a,.contact-location{padding:20px 16px;gap:12px}.contact-options strong,.contact-location strong{font-size:clamp(1rem,4.5vw,1.24rem)}.contact-options>a:hover{transform:none}
+  .footer-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.footer-bottom{padding-bottom:25px}
+  .floating-contact{position:static;justify-content:center;padding:16px;box-shadow:none}.floating-contact span{display:inline}.floating-contact:hover{transform:none}
+}
+@media(max-width:430px){.agenda-filters{grid-template-columns:minmax(0,1fr)}.agenda-filters>label:first-child{grid-column:auto}.agenda-card__heading{flex-wrap:wrap}.agenda-day>h2{align-items:flex-start}.hero__kicker{letter-spacing:.1em}.eyebrow{letter-spacing:.12em}.match-card__score{font-size:1.7rem}}
+@media(max-width:700px){.agenda-filters input,.agenda-filters select,.select-label select{font-size:1rem}}

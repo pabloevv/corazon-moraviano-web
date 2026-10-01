@@ -9,10 +9,14 @@ export function AdminModal({ title, onClose, children, wide = false, busy = fals
     const dialog = ref.current!;
     const previous = document.activeElement as HTMLElement | null;
     dialog.showModal();
-    return () => { dialog.close(); previous?.focus(); };
+    const header = dialog.querySelector<HTMLElement>('.admin-modal__head')!;
+    const measureHeader = () => dialog.style.setProperty('--admin-modal-header-height', `${header.getBoundingClientRect().height}px`);
+    const resize = new ResizeObserver(measureHeader);
+    measureHeader(); resize.observe(header);
+    return () => { resize.disconnect(); dialog.close(); previous?.focus(); };
   }, []);
   return <dialog ref={ref} className={`admin-modal ${wide ? 'admin-modal--wide' : ''}`} aria-labelledby={titleId} onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
-    <header className="admin-modal__head"><div><p className="admin-kicker">CORAZÓN MORAVIANO / ADMINISTRACIÓN</p><h2 id={titleId}>{title}</h2></div><button type="button" className="admin-icon" aria-label="Cerrar" disabled={busy} onClick={onClose}><X size={20}/></button></header>
+    <header className="admin-modal__head" data-walkthrough-scroll-header><div><p className="admin-kicker">CORAZÓN MORAVIANO / ADMINISTRACIÓN</p><h2 id={titleId}>{title}</h2></div><button type="button" className="admin-icon" aria-label="Cerrar" disabled={busy} onClick={onClose}><X size={20}/></button></header>
     <div className="admin-modal__body">{children}</div>
   </dialog>;
 }
@@ -78,5 +82,6 @@ export function DateTimePicker({ id, value, onChange, required, invalid, dateOnl
 export function SearchableSelect({ id, value, onChange, options, placeholder = 'Sin asignar', required, invalid }: PickerProps & { options: {value: string;label: string}[]; placeholder?: string }) {
   const [search, setSearch] = useState('');
   const list = options.filter(o => o.value === value || o.label.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')));
-  return <div className="admin-relation">{options.length > 7 && <input type="search" aria-label="Filtrar opciones" placeholder="Buscar…" value={search} onChange={e => setSearch(e.target.value)}/>}<select id={id} aria-invalid={invalid} value={value} required={required} onChange={e => onChange(e.target.value)}><option value="">{placeholder}</option>{list.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></div>;
+  const selectedLabel = options.find(option => option.value === value)?.label;
+  return <div className="admin-relation">{options.length > 7 && <input type="search" aria-label="Filtrar opciones" placeholder="Buscar…" value={search} onChange={e => setSearch(e.target.value)}/>}<select id={id} aria-invalid={invalid} value={value} required={required} onChange={e => onChange(e.target.value)}><option value="">{placeholder}</option>{list.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>{selectedLabel && <small className="admin-relation__selection" aria-hidden="true">{selectedLabel}</small>}</div>;
 }

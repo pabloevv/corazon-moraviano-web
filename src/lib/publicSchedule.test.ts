@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { publicAgenda } from './publicSchedule';
+import { agendaCategories, publicAgenda } from './publicSchedule';
 import type { PublicActivity, Schedule } from './content';
 
 describe('public sports agenda', () => {
+  it('resolves hidden category labels and includes them in filters without duplicating active categories', () => {
+    const categories = agendaCategories([{ id: 'u15', name: 'U15 Femenino' }], [
+      { id: 'u15', name: 'U15 Femenino' },
+      { id: 'pre-f', name: 'Pre-Selección Femenina ADVCM' },
+      { id: 'pre-m', name: 'Pre-Selección Masculina ADVCM' },
+    ]);
+    expect(categories).toHaveLength(3);
+    expect(categories.find(category => category.id === 'pre-f')?.name).toBe('Pre-Selección Femenina ADVCM');
+    expect(categories.find(category => category.id === 'pre-m')?.name).toBe('Pre-Selección Masculina ADVCM');
+  });
   const schedule: Schedule = { id: 'weekly', category_id: 'u15', venue_id: null, weekday: 2, start_time: '17:20:00', end_time: '18:50:00', notes: null, is_active: true };
   const activity: PublicActivity = { id: 'dated', source: 'training', activity_type: 'training', title: 'Entrenamiento', category_id: 'u15', activity_date: '2026-09-29', start_time: '17:20:00', end_time: '18:50:00', status: 'cancelled', venue_name: null, venue_address: null, google_maps_url: null, court: null, opponent_name: null, uniform: null };
   it('preserves weekly schedules without duplicating dated changes or hiding cancellations', () => {

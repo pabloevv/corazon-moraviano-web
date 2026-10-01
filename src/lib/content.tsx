@@ -3,6 +3,7 @@ import { supabase } from './supabase';
 import { visibleSocialPosts } from './social';
 
 export type Category = { id: string; name: string; slug: string; short_description: string | null; description: string | null; age_range: string | null; division: string | null; coach: string | null; cover_image: string | null; display_order: number; is_active: boolean };
+export type CalendarCategory = Pick<Category, 'id' | 'name'>;
 export type Venue = { id: string; name: string; address: string | null; google_maps_url: string | null; notes: string | null; is_active: boolean };
 export type ExternalVenue = { id: string; name: string; address: string | null; province: string | null; canton: string | null; google_maps_url: string | null };
 export type Schedule = { id: string; category_id: string; venue_id: string | null; weekday: number; start_time: string; end_time: string; notes: string | null; is_active: boolean };
@@ -119,14 +120,18 @@ export const formatDate = (value: string, withTime = false) => new Intl.DateTime
 /** Lazy, date-bounded read; no polling and no private activity columns. */
 export function usePublicCalendar(from: string, to: string) {
   const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<Collection<PublicActivity> & { hasMore: boolean }>({ ...empty<PublicActivity>(), hasMore: false });
+  const [state, setState] = useState<Collection<PublicActivity> & { hasMore: boolean; categories: CalendarCategory[] }>({ ...empty<PublicActivity>(), hasMore: false, categories: [] });
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    setState({ items: [], loading: true, error: false, hasMore: false });
-    void supabase.from('sports_calendar').select('id,source,activity_type,title,category_id,activity_date,start_time,end_time,status,venue_name,venue_address,google_maps_url,court,opponent_name,uniform')
-      .gte('activity_date', from).lte('activity_date', to).order('activity_date').order('start_time', { nullsFirst: false }).limit(151)
-      .then(({ data, error }) => { if (active) setState({ items: (data ?? []).slice(0, 150) as PublicActivity[], loading: false, error: !!error, hasMore: (data?.length ?? 0) > 150 }); });
+    setState({ items: [], loading: true, error: false, hasMore: false, categories: [] });
+    void Promise.all([
+      supabase.from('sports_calendar').select('id,source,activity_type,title,category_id,activity_date,start_time,end_time,status,venue_name,venue_address,google_maps_url,court,opponent_name,uniform')
+        .gte('activity_date', from).lte('activity_date', to).order('activity_date').order('start_time', { nullsFirst: false }).limit(151),
+      supabase.rpc('calendar_category_labels', { p_from: from, p_to: to }),
+    ]).then(([calendar, labels]) => {
+      if (active) setState({ items: (calendar.data ?? []).slice(0, 150) as PublicActivity[], loading: false, error: !!calendar.error || !!labels.error, hasMore: (calendar.data?.length ?? 0) > 150, categories: (labels.data ?? []) as CalendarCategory[] });
+    });
     return () => { active = false; };
   }, [from, to, revision]);
   return { ...state, retry: () => setRevision(value => value + 1) };
